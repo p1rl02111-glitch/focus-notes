@@ -224,8 +224,7 @@ function vInbox() {
     <div class="acts" style="padding-left:38px"><button class="chip p" data-act="toTask" data-id="${esc(n.id)}">タスクに</button><button class="chip" data-act="toMemo" data-id="${esc(n.id)}">メモに</button><button class="chip" data-act="toHold" data-id="${esc(n.id)}">保留</button><button class="chip r" data-act="delNote" data-id="${esc(n.id)}">削除</button></div></li>`).join('')}</ul>`).join('');
   const list = inbox.length ? grouped : '<p class="empty">未整理のメモはありません</p>';
   return `<h1>Inbox</h1>
-  <button class="intake" data-act="intake"><span class="mic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1c1c1e" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><span><b>ボイスメモを取り込む</b><span>音声 → 文字起こし → 清書 → 確認 → 登録</span></span></button>
-  <button class="intake" data-act="clip" style="margin-top:10px"><span class="mic" style="background:var(--ink)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--bg)" stroke-width="2.2" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg></span><span><b>コピーした文字起こしから始める</b><span>ショートカットで送った録音は ② から</span></span></button>
+  <button class="intake" data-act="clip"><span class="mic" style="background:var(--ink)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--bg)" stroke-width="2.2" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg></span><span><b>コピーした文字起こしから始める</b><span>ショートカットで送った録音は ② から</span></span></button>
   ${focus ? `<div class="banner" style="margin-top:12px">集中中です。思いつきは保存だけして、整理は作業のあとで。</div><details><summary>未整理メモを表示（${inbox.length}件）</summary>${list}</details>` : list}
   ${hold.length ? `<details><summary>保留（${hold.length}件）</summary><ul>${hold.map(n => `<li class="it"><span class="tx" data-act="note" data-id="${esc(n.id)}">${esc(n.body)}</span><button class="chip" data-act="toInbox" data-id="${esc(n.id)}">戻す</button></li>`).join('')}</ul></details>` : ''}`;
 }
@@ -264,7 +263,7 @@ function vLog() {
   <div class="card"><p class="lab">バックアップ</p><p class="sub">データはこのiPhoneのSafari内にだけ保存されています。Safariの履歴とデータを消すと消えるので、ときどき書き出しておくと安心です。</p>
   <div class="row"><button class="btn" data-act="backup">コピー</button><button class="btn" data-act="export">ファイルに書き出す</button></div>
   <div class="row" style="margin-top:10px"><button class="btn g" data-act="restore">復元する</button></div></div>
-  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.1</p>`;
+  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.2</p>`;
 }
 
 function render() {

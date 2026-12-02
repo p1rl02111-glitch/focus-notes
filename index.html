@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Focus Notes</title>
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Focus Notes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+/* VOICE: 純正メモのように静か。決めるときだけ少し立ち止まらせる
+   IDEA: 手帳の「今日の1行」。実行中は常に1件だけ、ページの一番上に
+   PICTURE: Now画面のタスクカードそのもの（GOAL / NOT NOW）
+   COLOUR and TYPE: 白・黒・グレー＋メモの黄色1色。システム書体（ヒラギノ）
+   LAYOUT: 1カラム、下部タブ4つ、右下にクイックメモ */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#000);--ink:light-dark(#1c1c1e,#f2f2f7);--sub:light-dark(#8a8a8e,#8d8d93);--line:light-dark(#e5e5ea,#2c2c2e);--card:light-dark(#f2f2f7,#1c1c1e);--ac:#e2a925;--acs:light-dark(#fdf3dc,#3a2e10);--acInk:#1c1c1e;--red:light-dark(#d33a2c,#ff6b5e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Hiragino Sans","Hiragino Kaku Gothic ProN",system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+.wrap{max-width:640px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 18px) 18px calc(env(safe-area-inset-bottom) + 150px)}
+h1{font-size:34px;line-height:1.1;margin:0 0 14px;font-weight:800}
+h2{font-size:15px;margin:26px 0 6px;font-weight:700;display:flex;justify-content:space-between;gap:8px}
+h2 span{color:var(--sub);font-weight:500}
+.lab{font-size:12px;color:var(--sub);margin:0 0 2px;font-weight:600}
+.sub{color:var(--sub);font-size:14px;margin:4px 0}
+ul{list-style:none;margin:0;padding:0}
+li.it{display:flex;align-items:flex-start;gap:12px;padding:11px 0;border-bottom:1px solid var(--line)}
+.ck{flex:none;width:26px;height:26px;margin-top:1px;border-radius:50%;border:2px solid light-dark(#c7c7cc,#48484a);background:none;padding:0;display:grid;place-items:center;cursor:pointer;position:relative}
+.ck::after{content:"";position:absolute;inset:-9px}
+.ck.on{background:var(--ac);border-color:var(--ac)}
+.ck.now{border-color:var(--ac);border-width:3px}
+.mi{flex:none;width:26px;text-align:center;color:var(--sub);font-size:15px;margin-top:2px}
+.tx{flex:1;font-size:17px;cursor:pointer;overflow-wrap:anywhere}
+.tx small{display:block;font-size:13px;color:var(--sub)}
+.done .tx{color:var(--sub);text-decoration:line-through;text-decoration-color:var(--line)}
+.tag{display:inline-block;font-size:11px;font-weight:700;padding:1px 7px;border-radius:6px;background:var(--card);color:var(--sub);margin-right:6px;vertical-align:2px}
+.tag.n{background:var(--acs);color:light-dark(#8a6000,#f3c95c)}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chip{border:0;background:var(--card);color:var(--ink);font:inherit;font-size:14px;font-weight:600;min-height:36px;padding:0 12px;border-radius:10px;cursor:pointer}
+.chip.p{background:var(--ac);color:var(--acInk)}
+.chip.r{color:var(--red)}
+.ord{display:flex;flex-direction:column;gap:2px;flex:none}
+.ord button{border:0;background:var(--card);color:var(--sub);width:34px;height:24px;border-radius:6px;font-size:12px;cursor:pointer}
+.card{background:var(--card);border-radius:16px;padding:16px;margin-top:12px}
+.nowcard{background:var(--card);border-radius:20px;padding:20px 18px;border-top:6px solid var(--ac)}
+.nowcard h3{font-size:26px;line-height:1.2;margin:4px 0 14px;overflow-wrap:anywhere}
+.blk{background:var(--bg);border-radius:12px;padding:12px 14px;margin-top:10px;position:relative}
+.blk p{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.blk .chip{position:absolute;top:8px;right:8px;min-height:30px;font-size:13px;background:var(--card)}
+.row{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+.btn{flex:1;min-height:50px;border-radius:14px;border:0;font:inherit;font-weight:700;cursor:pointer;background:var(--card);color:var(--ink);padding:0 14px}
+.btn.p{background:var(--ac);color:var(--acInk)}
+.btn.g{background:var(--bg);border:1.5px solid var(--line)}
+.btn:disabled{opacity:.45}
+.link{border:0;background:none;color:var(--red);font:inherit;font-size:14px;font-weight:600;min-height:44px;cursor:pointer;padding:0}
+.seg{display:flex;background:var(--card);border-radius:10px;padding:3px}
+.seg button{flex:1;border:0;background:none;color:var(--sub);font:inherit;font-size:14px;font-weight:700;height:36px;border-radius:8px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px rgba(0,0,0,.12)}
+label{display:block;font-size:14px;font-weight:700;margin:14px 0 6px}
+input,textarea,select{width:100%;font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1.5px solid transparent;border-radius:12px;padding:11px 12px}
+textarea{min-height:90px;resize:vertical}
+input[type=date]{-webkit-appearance:none;appearance:none;display:block;max-width:100%;min-height:48px;text-align:left}
+input[type=date]::-webkit-date-and-time-value{text-align:left}
+.due{color:var(--sub)}.due.over{color:var(--red);font-weight:600}
+.clr{border:0;background:none;color:var(--sub);font:inherit;font-size:13px;min-height:32px;cursor:pointer;padding:0;margin-top:4px}
+input:focus,textarea:focus,select:focus,button:focus-visible{outline:none;border-color:var(--ac);box-shadow:0 0 0 3px var(--acs)}
+.empty{color:var(--sub);text-align:center;padding:36px 0;font-size:15px}
+.banner{background:var(--acs);border-radius:12px;padding:10px 14px;font-size:14px;margin-bottom:12px}
+.intake{display:flex;align-items:center;gap:14px;background:var(--card);border-radius:16px;padding:14px 16px;border:0;width:100%;font:inherit;color:var(--ink);text-align:left;cursor:pointer}
+.intake b{display:block;font-size:17px}.intake span{font-size:13px;color:var(--sub)}
+.mic{flex:none;width:44px;height:44px;border-radius:50%;background:var(--ac);display:grid;place-items:center}
+nav{position:fixed;left:0;right:0;bottom:0;background:light-dark(rgba(249,249,249,.94),rgba(22,22,24,.94));backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom);z-index:4}
+nav a{flex:1;max-width:160px;text-align:center;text-decoration:none;color:var(--sub);font-size:11px;font-weight:600;padding:8px 0 6px;min-height:54px;position:relative}
+nav a svg{display:block;margin:0 auto 2px}
+nav a[aria-current=page]{color:var(--ink)}
+nav a .dot{position:absolute;top:6px;left:calc(50% + 8px);width:8px;height:8px;border-radius:50%;background:var(--ac)}
+.fab{position:fixed;right:max(16px,calc(50% - 304px));bottom:calc(env(safe-area-inset-bottom) + 70px);width:56px;height:56px;border-radius:50%;border:0;background:var(--ac);color:var(--acInk);box-shadow:0 6px 18px rgba(0,0,0,.18);cursor:pointer;display:grid;place-items:center;z-index:4}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.38);display:none;align-items:flex-end;justify-content:center;z-index:8}
+.sheet.on{display:flex}
+.panel{background:var(--bg);width:100%;max-width:640px;border-radius:20px 20px 0 0;padding:18px 18px calc(env(safe-area-inset-bottom) + 18px);max-height:94vh;overflow-y:auto;overscroll-behavior:contain}
+.panel h3{font-size:20px;margin:0 0 6px}
+.step{display:flex;gap:10px;align-items:baseline;margin:20px 0 4px;font-weight:800}
+.step i{font-style:normal;flex:none;width:24px;height:24px;border-radius:50%;background:var(--ink);color:var(--bg);display:grid;place-items:center;font-size:13px}
+audio{width:100%;margin-top:10px}
+.why{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.why button{min-height:48px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:15px;font-weight:600;cursor:pointer}
+.why button[aria-pressed=true]{border-color:var(--ac);background:var(--acs)}
+.cand li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
+.cand .seg{grid-column:1/-1}
+.cand .x{border:0;background:var(--card);color:var(--sub);width:44px;border-radius:12px;font-size:18px;cursor:pointer}
+.log li{padding:9px 0;border-bottom:1px solid var(--line);font-size:15px;display:flex;gap:10px}
+.log time{flex:none;color:var(--sub);font-size:13px;width:84px;font-variant-numeric:tabular-nums}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 140px);background:var(--ink);color:var(--bg);border-radius:12px;padding:8px 8px 8px 16px;display:none;align-items:center;gap:8px;font-size:14px;z-index:9;max-width:92vw}
+.toast.on{display:flex}
+.toast button{border:0;background:none;color:var(--ac);font:inherit;font-weight:700;min-height:36px;cursor:pointer}
+details summary{cursor:pointer;color:var(--sub);font-size:14px;font-weight:600;min-height:44px;display:flex;align-items:center}
+@media (prefers-reduced-motion:no-preference){.sheet.on .panel{animation:up .22s ease-out}@keyframes up{from{transform:translateY(30px);opacity:.6}}}
+</style>
+</head>
+<body>
+<div class="wrap"><main id="main"></main></div>
+<button class="fab" id="fab" aria-label="クイックメモ"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
+<nav id="nav">
+  <a href="#now" data-t="now"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/></svg>Now</a>
+  <a href="#inbox" data-t="inbox"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></svg>Inbox</a>
+  <a href="#review" data-t="review"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.3"/><circle cx="4.5" cy="12" r="1.3"/><circle cx="4.5" cy="18" r="1.3"/></svg>Review</a>
+  <a href="#log" data-t="log"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Log</a>
+</nav>
+<div class="sheet" id="sheet"><div class="panel" id="panel" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" role="status"><span id="tmsg"></span><button id="undo">元に戻す</button></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Math.random().toString(36).slice(2, 10);
+const iso = () => new Date().toISOString();
+const ymd = d => { d = new Date(d); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+const fmtD = d => { const [y, m, dd] = d.split('-'); return `${y}/${+m}/${+dd}（${'日月火水木金土'[new Date(+y, m - 1, +dd).getDay()]}）`; };
+const fmtT = s => { const d = new Date(s); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const LS = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+
+const EMPTY = () => ({ v: 1, t: 0, notes: [], tasks: [], events: [] });
+let S = EMPTY();
+function normalize(x) {
+  x.notes ||= []; x.tasks ||= []; x.events ||= [];
+  for (const t of x.tasks) { t.createdAt ||= t.date + 'T00:00:00Z'; t.goal ??= ''; t.due ??= ''; t.excl ??= ''; t.resume ??= ''; t.work ??= ''; if (t.status === 'DONE') t.completedAt ||= t.createdAt; }
+  return x;
+}
+const prefs = LS.get('fn-prefs') || { filter: 'open', q: '' };
+const keys = () => Object.assign({ openai: '', anthropic: '', sttModel: 'whisper-1', aiModel: 'claude-haiku-5-5' }, LS.get('fn-keys') || {});
+
+/* ---------- 保存（端末内 IndexedDB） ---------- */
+const DB = {
+  db: null,
+  open() { return new Promise((res, rej) => { const r = indexedDB.open('focus-notes', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(this.db = r.result); r.onerror = () => rej(r.error); }); },
+  get(k) { return new Promise((res, rej) => { const q = this.db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
+  put(k, v) { return new Promise((res, rej) => { const tx = this.db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = () => res(); tx.onerror = tx.onabort = () => rej(tx.error); }); }
+};
+const bc = 'BroadcastChannel' in window ? new BroadcastChannel('focus-notes') : null;
+function save() {
+  S.t = Date.now();
+  const snap = JSON.parse(JSON.stringify(S));
+  LS.set('fn-mirror', snap);
+  if (!DB.db) return;
+  DB.put('state', snap).then(() => bc && bc.postMessage(S.t)).catch(() => toast('保存に失敗しました。ストレージの空きを確認してください'));
+}
+async function reload() { if (!DB.db) return; try { const x = await DB.get('state'); if (x && x.t > S.t) S = normalize(x); } catch (e) {} }
+if (bc) bc.onmessage = async () => { await reload(); if (!$('sheet').classList.contains('on')) render(); };
+document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible') { await reload(); if (!$('sheet').classList.contains('on')) render(); } });
+
+/* ---------- ドメイン ---------- */
+const nowT = () => S.tasks.find(t => t.status === 'NOW');
+const byId = id => S.tasks.find(t => t.id === id);
+const nextOrder = () => Math.max(0, ...S.tasks.map(t => t.order || 0)) + 1;
+function ev(type, taskId, reason = '', meta = {}) { S.events.unshift({ id: uid(), taskId, type, ts: iso(), reason, meta }); if (S.events.length > 500) S.events.length = 500; }
+function addTask(title, date, src) { const t = { id: uid(), date, title, goal: '', excl: '', resume: '', work: '', status: 'NEXT', order: nextOrder(), createdAt: iso(), src }; S.tasks.push(t); ev('create', t.id); return t; }
+function addNote(body, date, kind) { const n = { id: uid(), body, kind, date, createdAt: iso(), updatedAt: iso() }; S.notes.unshift(n); return n; }
+function pauseNow(reason, resume) { const c = nowT(); if (!c) return; c.status = 'PAUSE'; c.resume = resume || c.resume; c.updatedAt = iso(); ev('pause', c.id, reason, { resume }); }
+function start(t, due, excl, gate) {
+  const c = nowT();
+  if (c && c !== t) { if (!gate) return false; pauseNow(gate.reason, gate.resume); }
+  const wasPause = t.status === 'PAUSE';
+  t.status = 'NOW'; t.due = due; t.excl = excl; t.startedAt = iso(); t.updatedAt = iso();
+  ev(wasPause ? 'resume' : 'start', t.id);
+  if (S.tasks.filter(x => x.status === 'NOW').length > 1) { for (const x of S.tasks) if (x.status === 'NOW' && x !== t) x.status = 'PAUSE'; }
+  return true;
+}
+const REASONS = { urgent: '緊急', dep: '依存関係', stuck: '行き詰まり', idea: '思いつき・気になる', rest: '休憩・その他' };
+const EVL = { create: '登録', start: '開始', pause: '中断', resume: '再開', done: '完了', reopen: '未完了に戻す', stash: '退避', goal: 'ゴール変更', del: '削除', urgent: '緊急解除' };
+
+/* ---------- 画面 ---------- */
+let tab = 'review';
+window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (['now', 'inbox', 'review', 'log'].includes(h)) { tab = h; render(); scrollTo(0, 0); } });
+
+function taskLi(t, opts = {}) {
+  const st = t.status;
+  const ck = `<button class="ck ${st === 'DONE' ? 'on' : ''} ${st === 'NOW' ? 'now' : ''}" data-act="check" data-id="${esc(t.id)}" aria-label="${st === 'DONE' ? '未完了に戻す' : '完了にする'}">${st === 'DONE' ? '<svg width="13" height="13" viewBox="0 0 14 14"><path d="M2.5 7.5l3 3 6-7" fill="none" stroke="#1c1c1e" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' : ''}</button>`;
+  const tag = st === 'NOW' ? '<span class="tag n">実行中</span>' : st === 'PAUSE' ? '<span class="tag">中断中</span>' : '';
+  const sub = (opts.resume && t.resume ? `<small>再開点：${esc(t.resume)}</small>` : '') + (t.due && st !== 'DONE' ? dueTxt(t) : '');
+  const ord = opts.ord ? `<div class="ord"><button data-act="up" data-id="${esc(t.id)}" aria-label="上へ">▲</button><button data-act="down" data-id="${esc(t.id)}" aria-label="下へ">▼</button></div>` : '';
+  const go = opts.go && st !== 'NOW' ? `<button class="chip p" data-act="start" data-id="${esc(t.id)}">${st === 'PAUSE' ? '再開' : '開始'}</button>` : '';
+  return `<li class="it ${st === 'DONE' ? 'done' : ''}">${ck}<span class="tx" data-act="task" data-id="${esc(t.id)}">${tag}${esc(t.title)}${sub}</span>${go}${ord}</li>`;
+}
+function dueTxt(t) {
+  const td = ymd(new Date()), [, m, d] = t.due.split('-');
+  const lab = t.due < td ? '期限切れ' : t.due === td ? '今日まで' : '期日';
+  return `<small class="due ${t.due <= td ? 'over' : ''}">${lab} ${+m}/${+d}</small>`;
+}
+const noteLi = n => `<li class="it"><span class="mi" aria-hidden="true">≡</span><span class="tx" data-act="note" data-id="${esc(n.id)}"><span class="tag">メモ</span>${esc(n.body.length > 80 ? n.body.slice(0, 80) + '…' : n.body)}</span></li>`;
+
+function vNow() {
+  const t = nowT();
+  if (!t) {
+    const p = S.tasks.filter(x => x.status === 'PAUSE');
+    const nx = S.tasks.filter(x => x.status === 'NEXT').sort((a, b) => a.order - b.order).slice(0, 3);
+    return `<h1>Now</h1><p class="sub">実行中のタスクはありません。1つ選んで始めましょう。</p>
+    ${p.length ? `<h2>中断中から再開</h2><ul>${p.map(x => taskLi(x, { go: 1, resume: 1 })).join('')}</ul>` : ''}
+    ${nx.length ? `<h2>次にやる</h2><ul>${nx.map(x => taskLi(x, { go: 1 })).join('')}</ul>` : ''}
+    <div class="row"><a class="btn g" href="#review" style="display:grid;place-items:center;text-decoration:none;color:inherit">Reviewで選ぶ</a></div>`;
+  }
+  return `<h1>Now</h1><article class="nowcard">
+    <p class="lab">実行中 · ${esc(fmtT(t.startedAt || t.updatedAt || iso()))} 開始</p>
+    <h3>${esc(t.title)}</h3>
+    <div class="blk"><p class="lab">期日</p><p>${t.due ? dueTxt(t).replace('<small', '<span').replace('</small>', '</span>') : '—'}</p><button class="chip" data-act="task" data-id="${esc(t.id)}">変更</button></div>
+    ${t.excl ? `<div class="blk"><p class="lab">NOT NOW 今回やらないこと</p><p>${esc(t.excl)}</p></div>` : ''}
+    <label for="work">作業メモ</label><textarea id="work" data-id="${esc(t.id)}" placeholder="途中経過や気づき">${esc(t.work)}</textarea>
+    <div class="row"><button class="btn g" data-act="quick">思いつきを退避</button></div>
+    <div class="row"><button class="btn" data-act="pause" data-id="${esc(t.id)}">中断・休憩</button><button class="btn p" data-act="done" data-id="${esc(t.id)}">完了</button></div>
+  </article><div style="text-align:center;margin-top:8px"><button class="link" data-act="urgent" data-id="${esc(t.id)}">緊急解除（すぐ中断）</button></div>`;
+}
+
+function vInbox() {
+  const inbox = S.notes.filter(n => n.kind === 'inbox');
+  const hold = S.notes.filter(n => n.kind === 'hold');
+  const focus = !!nowT();
+  const grouped = group(inbox, n => n.date).map(([d, arr]) => `<h2>${esc(fmtD(d))}<span>${arr.length}件</span></h2><ul>${arr.map(n => `<li class="it" style="display:block"><div style="display:flex;gap:12px"><span class="mi">•</span><span class="tx" data-act="note" data-id="${esc(n.id)}">${esc(n.body)}</span></div>
+    <div class="acts" style="padding-left:38px"><button class="chip p" data-act="toTask" data-id="${esc(n.id)}">タスクに</button><button class="chip" data-act="toMemo" data-id="${esc(n.id)}">メモに</button><button class="chip" data-act="toHold" data-id="${esc(n.id)}">保留</button><button class="chip r" data-act="delNote" data-id="${esc(n.id)}">削除</button></div></li>`).join('')}</ul>`).join('');
+  const list = inbox.length ? grouped : '<p class="empty">未整理のメモはありません</p>';
+  return `<h1>Inbox</h1>
+  <button class="intake" data-act="intake"><span class="mic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1c1c1e" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><span><b>ボイスメモを取り込む</b><span>音声 → 文字起こし → 清書 → 確認 → 登録</span></span></button>
+  ${focus ? `<div class="banner" style="margin-top:12px">集中中です。思いつきは保存だけして、整理は作業のあとで。</div><details><summary>未整理メモを表示（${inbox.length}件）</summary>${list}</details>` : list}
+  ${hold.length ? `<details><summary>保留（${hold.length}件）</summary><ul>${hold.map(n => `<li class="it"><span class="tx" data-act="note" data-id="${esc(n.id)}">${esc(n.body)}</span><button class="chip" data-act="toInbox" data-id="${esc(n.id)}">戻す</button></li>`).join('')}</ul></details>` : ''}`;
+}
+
+function group(arr, key) { const m = new Map(); for (const x of arr) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0])); }
+
+function vReview() {
+  const q = prefs.q.trim().toLowerCase();
+  const open = prefs.filter === 'open';
+  const pause = S.tasks.filter(t => t.status === 'PAUSE');
+  const next = S.tasks.filter(t => t.status === 'NEXT').sort((a, b) => a.order - b.order);
+  let items = [...S.tasks.map(t => ({ k: 't', d: t.date, o: t })), ...S.notes.filter(n => n.kind === 'memo').map(n => ({ k: 'n', d: n.date, o: n }))];
+  if (open) items = items.filter(x => x.k === 't' && x.o.status !== 'DONE');
+  if (q) items = items.filter(x => (x.k === 't' ? x.o.title + ' ' + x.o.goal + ' ' + x.o.work : x.o.body).toLowerCase().includes(q));
+  const days = group(items, x => x.d).map(([d, arr]) => {
+    const left = arr.filter(x => x.k === 't' && x.o.status !== 'DONE').length;
+    return `<h2>${esc(fmtD(d))}<span>${left ? '残り' + left : '完了'}</span></h2><ul>${arr.map(x => x.k === 't' ? taskLi(x.o) : noteLi(x.o)).join('')}</ul>`;
+  }).join('');
+  return `<h1>Review</h1>
+  ${nowT() ? `<div class="banner">実行中：${esc(nowT().title)}。別のタスクを始めるときは切り替えゲートを通ります。</div>` : ''}
+  ${pause.length && !q ? `<h2>中断中<span>${pause.length}件</span></h2><ul>${pause.map(t => taskLi(t, { go: 1, resume: 1 })).join('')}</ul>` : ''}
+  ${next.length && !q ? `<details ${next.length <= 5 ? 'open' : ''}><summary>次にやる順番（${next.length}件）</summary><ul>${next.map(t => taskLi(t, { go: 1, ord: 1 })).join('')}</ul></details>` : ''}
+  <div class="row" style="align-items:center"><div class="seg" style="flex:1" role="group" aria-label="表示"><button data-act="filter" data-v="all" aria-pressed="${!open}">すべて</button><button data-act="filter" data-v="open" aria-pressed="${open}">未完了だけ</button></div></div>
+  <input id="q" type="search" placeholder="検索" value="${esc(prefs.q)}" style="margin-top:10px" aria-label="検索">
+  ${days || `<p class="empty">${q ? '見つかりませんでした' : open ? 'すべて完了しています' : 'まだ何もありません'}</p>`}`;
+}
+
+function vLog() {
+  const evs = S.events.slice(0, 120);
+  const name = id => byId(id)?.title || '（削除済み）';
+  return `<h1>Log</h1>
+  ${evs.length ? `<ul class="log">${evs.map(e => `<li><time>${esc(fmtT(e.ts))}</time><span><b>${esc(EVL[e.type] || e.type)}</b> ${esc(name(e.taskId))}${e.reason ? `<br><span class="sub">理由：${esc(REASONS[e.reason] || e.reason)}</span>` : ''}${e.meta?.resume ? `<br><span class="sub">再開点：${esc(e.meta.resume)}</span>` : ''}</span></li>`).join('')}</ul>` : '<p class="empty">まだ履歴はありません</p>'}
+  <div class="card"><p class="lab">設定</p><p class="sub">音声の自動文字起こし（OpenAI）と清書（Anthropic）のAPIキー。この端末にだけ保存されます。</p>
+  <div class="row"><button class="btn" data-act="settings">APIキーとモデルを設定</button></div>
+  <p class="sub">OpenAI：${keys().openai ? '設定済み' : '未設定'} · Anthropic：${keys().anthropic ? '設定済み' : '未設定'}</p></div>
+  <div class="card"><p class="lab">バックアップ</p><p class="sub">データはこのiPhoneのSafari内にだけ保存されています。Safariの履歴とデータを消すと消えるので、ときどき書き出しておくと安心です。</p>
+  <div class="row"><button class="btn" data-act="backup">コピー</button><button class="btn" data-act="export">ファイルに書き出す</button></div>
+  <div class="row" style="margin-top:10px"><button class="btn g" data-act="restore">復元する</button></div></div>
+  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.0</p>`;
+}
+
+function render() {
+  for (const a of document.querySelectorAll('nav a')) { a.toggleAttribute('aria-current', a.dataset.t === tab); if (a.hasAttribute('aria-current')) a.setAttribute('aria-current', 'page'); }
+  const na = document.querySelector('nav a[data-t=now]'); na.querySelector('.dot')?.remove(); if (nowT()) na.insertAdjacentHTML('beforeend', '<span class="dot" aria-label="実行中あり"></span>');
+  $('main').innerHTML = { now: vNow, inbox: vInbox, review: vReview, log: vLog }[tab]();
+}
+
+/* ---------- シート ---------- */
+let onClose = null;
+function sheet(html, mount, close) { $('panel').innerHTML = html; $('sheet').classList.add('on'); onClose = close || null; mount && mount($('panel')); }
+function closeSheet() { $('sheet').classList.remove('on'); $('panel').innerHTML = ''; onClose && onClose(); onClose = null; render(); }
+$('sheet').addEventListener('click', e => { if (e.target === $('sheet')) closeSheet(); });
+function confirmBox(title, body, okLabel, ok, danger) {
+  sheet(`<h3>${esc(title)}</h3><p class="sub">${esc(body)}</p><div class="row"><button class="btn" id="cNo">やめる</button><button class="btn ${danger ? '' : 'p'}" id="cOk" style="${danger ? 'color:var(--red)' : ''}">${esc(okLabel)}</button></div>`,
+    p => { p.querySelector('#cNo').onclick = closeSheet; p.querySelector('#cOk').onclick = () => { ok(); closeSheet(); }; });
+}
+let undoFn = null, tt;
+function toast(m, fn) { $('tmsg').textContent = m; undoFn = fn; $('undo').style.display = fn ? '' : 'none'; $('toast').classList.add('on'); clearTimeout(tt); tt = setTimeout(() => $('toast').classList.remove('on'), 4500); }
+$('undo').onclick = () => { undoFn && undoFn(); undoFn = null; $('toast').classList.remove('on'); };
+
+function quickMemo() {
+  const draft = LS.get('fn-draft') || '';
+  sheet(`<h3>クイックメモ</h3><p class="sub">タイトルも分類も不要。Inboxに入ります。</p><textarea id="qm" placeholder="思いついたこと" style="min-height:120px">${esc(draft)}</textarea>
+  <div class="row"><button class="btn" id="qc">閉じる</button><button class="btn p" id="qs">保存</button></div>`, p => {
+    const ta = p.querySelector('#qm'); ta.focus();
+    ta.oninput = () => LS.set('fn-draft', ta.value);
+    p.querySelector('#qc').onclick = closeSheet;
+    p.querySelector('#qs').onclick = () => { const v = ta.value.trim(); if (!v) { ta.focus(); return; } addNote(v, ymd(new Date()), 'inbox'); if (nowT()) ev('stash', nowT().id, 'idea'); LS.set('fn-draft', ''); save(); closeSheet(); toast(nowT() ? 'Inboxに退避しました。作業を続けましょう' : 'Inboxに保存しました'); };
+  });
+}
+
+async function startFlow(t) {
+  await reload(); t = byId(t.id) || t;
+  const c = nowT();
+  if (c && c !== t) return gate({ mode: 'switch', target: t });
+  goalSheet(t, null);
+}
+function goalSheet(t, gateRes) {
+  sheet(`<h3>${t.status === 'PAUSE' ? '再開する' : '始める'}</h3>
+  ${t.resume ? `<div class="banner">再開点：${esc(t.resume)}</div>` : ''}
+  <label for="gt">タスク</label><input id="gt" value="${esc(t.title)}">
+  <label for="gd">期日（任意）</label><input type="date" id="gd" value="${esc(t.due)}">
+  <label for="ge">今回やらないこと（任意）</label><input id="ge" value="${esc(t.excl)}" placeholder="例：デザインの調整">
+  <div class="row"><button class="btn" id="gc">やめる</button><button class="btn p" id="gs">開始</button></div>`, p => {
+    const b = p.querySelector('#gs');
+    p.querySelector('#gt').oninput = e => b.disabled = !e.target.value.trim();
+    p.querySelector('#gc').onclick = closeSheet;
+    b.onclick = () => { t.title = p.querySelector('#gt').value.trim(); if (start(t, p.querySelector('#gd').value, p.querySelector('#ge').value.trim(), gateRes)) { save(); tab = 'now'; location.hash = 'now'; closeSheet(); } };
+  });
+}
+
+function gate(ctx) {
+  const c = nowT(); let why = null;
+  const draw = () => {
+    const isIdea = why === 'idea', needResume = why && !['urgent', 'rest'].includes(why);
+    sheet(`<h3>${ctx.mode === 'switch' ? '切り替える前に' : '中断する前に'}</h3>
+    <div class="card" style="margin-top:8px"><p class="lab">いまの作業</p><b>${esc(c.title)}</b>${c.due ? dueTxt(c) : ''}</div>
+    ${ctx.mode === 'switch' ? `<p class="sub" style="margin-top:12px">切り替え先：${esc(ctx.target.title)}</p>` : ''}
+    <label>理由</label><div class="why">${Object.entries(REASONS).map(([k, v]) => `<button data-w="${k}" aria-pressed="${why === k}">${v}</button>`).join('')}</div>
+    ${isIdea ? `<div class="row"><button class="btn p" id="keep">メモして今の作業を続ける</button></div><p class="sub" style="margin-top:14px">どうしても今やる場合は、再開点を書いてから切り替えます。</p>` : ''}
+    ${needResume ? `<label for="rp">再開点：戻ったら次に何をする？</label><textarea id="rp" style="min-height:70px">${esc(c.resume)}</textarea>` : ''}
+    ${why ? `<div class="row"><button class="btn" id="gx">やめる</button><button class="btn ${isIdea ? 'g' : 'p'}" id="go" ${needResume ? 'disabled' : ''}>${ctx.mode === 'switch' ? '切り替える' : '中断する'}</button></div>` : `<div class="row"><button class="btn" id="gx">やめる</button></div>`}`, p => {
+      p.querySelectorAll('[data-w]').forEach(b => b.onclick = () => { why = b.dataset.w; draw(); });
+      p.querySelector('#gx').onclick = closeSheet;
+      const rp = p.querySelector('#rp'), go = p.querySelector('#go');
+      if (rp) rp.oninput = () => go.disabled = !rp.value.trim();
+      const keep = p.querySelector('#keep');
+      if (keep) keep.onclick = () => {
+        if (ctx.mode === 'switch') { ev('stash', c.id, 'idea'); save(); closeSheet(); toast(`「${ctx.target.title.slice(0, 14)}…」は次にやるに残しました`); }
+        else { closeSheet(); quickMemo(); }
+      };
+      if (go) go.onclick = () => {
+        const res = { reason: why, resume: rp ? rp.value.trim() : '' };
+        if (ctx.mode === 'switch') goalSheet(ctx.target, res);
+        else { pauseNow(res.reason, res.resume); save(); closeSheet(); toast(why === 'rest' ? '休憩中。戻ったらNowから再開できます' : '中断しました。再開点を保存しました'); }
+      };
+    });
+  };
+  draw();
+}
+
+function taskSheet(t) {
+  sheet(`<h3>タスク</h3><label for="tt">内容</label><textarea id="tt" style="min-height:70px">${esc(t.title)}</textarea>
+  ${t.resume ? `<p class="sub">再開点：${esc(t.resume)}</p>` : ''}${t.work ? `<p class="sub">作業メモ：${esc(t.work)}</p>` : ''}
+  <label for="tdue">期日</label><input type="date" id="tdue" value="${esc(t.due)}"><button class="clr" id="tclr" type="button">期日をなくす</button>
+  <label for="td">メモした日</label><input type="date" id="td" value="${esc(t.date)}">
+  <div class="row"><button class="btn" id="tc">閉じる</button><button class="btn p" id="ts">保存</button></div>
+  <div class="row">${t.status !== 'NOW' && t.status !== 'DONE' ? '<button class="btn g" id="tg">開始する</button>' : ''}<button class="btn g" id="tm">メモに戻す</button></div>
+  <div style="text-align:center;margin-top:8px"><button class="link" id="tx">削除</button></div>`, p => {
+    p.querySelector('#tc').onclick = closeSheet;
+    p.querySelector('#ts').onclick = () => { const v = p.querySelector('#tt').value.trim(); if (v) t.title = v; t.date = p.querySelector('#td').value || t.date; t.due = p.querySelector('#tdue').value; t.updatedAt = iso(); save(); closeSheet(); };
+    p.querySelector('#tclr').onclick = () => { p.querySelector('#tdue').value = ''; };
+    const tg = p.querySelector('#tg'); if (tg) tg.onclick = () => { closeSheet(); startFlow(t); };
+    p.querySelector('#tm').onclick = () => { if (t.status === 'NOW') return toast('実行中のタスクは先に中断か完了を'); addNote(t.title, t.date, 'memo'); S.tasks = S.tasks.filter(x => x !== t); save(); closeSheet(); };
+    p.querySelector('#tx').onclick = () => confirmBox('削除しますか？', t.status === 'NOW' ? '実行中のタスクです。削除すると取り消しとして履歴に残ります。' : t.title, '削除', () => { const i = S.tasks.indexOf(t); S.tasks.splice(i, 1); ev('del', t.id, '', { title: t.title }); save(); toast('削除しました', () => { S.tasks.splice(i, 0, t); save(); render(); }); }, true);
+  });
+}
+function noteSheet(n) {
+  sheet(`<h3>${n.kind === 'memo' ? 'メモ' : 'Inboxのメモ'}</h3><textarea id="nb" style="min-height:180px">${esc(n.body)}</textarea>
+  <div class="row"><button class="btn" id="nc">閉じる</button><button class="btn p" id="ns">保存</button></div>
+  <div class="row"><button class="btn g" id="nt">タスクにする</button></div><div style="text-align:center;margin-top:8px"><button class="link" id="nx">削除</button></div>`, p => {
+    p.querySelector('#nc').onclick = closeSheet;
+    p.querySelector('#ns').onclick = () => { const v = p.querySelector('#nb').value.trim(); if (v) { n.body = v; n.updatedAt = iso(); save(); } closeSheet(); };
+    p.querySelector('#nt').onclick = () => { const v = p.querySelector('#nb').value.trim() || n.body; addTask(v, n.date, n.id); S.notes = S.notes.filter(x => x !== n); save(); closeSheet(); toast('「次にやる」に追加しました'); };
+    p.querySelector('#nx').onclick = () => { const i = S.notes.indexOf(n); S.notes.splice(i, 1); save(); closeSheet(); toast('削除しました', () => { S.notes.splice(i, 0, n); save(); render(); }); };
+  });
+}
+
+/* ---------- 外部API（キーは端末内のみ） ---------- */
+async function transcribe(file) {
+  const k = keys(); if (!k.openai) throw new Error('OpenAIのキーが未設定です');
+  const call = async model => {
+    const fd = new FormData(); fd.append('file', file, file.name || 'memo.m4a'); fd.append('model', model); fd.append('language', 'ja'); fd.append('response_format', 'json');
+    const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { Authorization: 'Bearer ' + k.openai }, body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
+    return String(j.text || '');
+  };
+  try { return await call(k.sttModel); }
+  catch (e) { if (k.sttModel !== 'whisper-1') return await call('whisper-1'); throw e; }
+}
+async function askClaude(prompt) {
+  const k = keys(); if (!k.anthropic) throw new Error('Anthropicのキーが未設定です');
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': k.anthropic, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: k.aiModel || 'claude-haiku-5-5', max_tokens: 4000, messages: [{ role: 'user', content: prompt }] }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
+  return (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+}
+
+/* ---------- ボイスメモ取り込み ---------- */
+let audioUrl = null;
+function intake() {
+  let cand = [], clean = '';
+  const html = `<h3>ボイスメモを取り込む</h3>
+  <div class="step"><i>1</i>音声ファイル</div>
+  <p class="sub">ボイスメモで録音を開き「共有 → "ファイル"に保存」したものを選びます。確認しながら聞き直せます。</p>
+  <input type="file" id="af" accept="audio/*,.m4a,.mp3,.wav,.aac" aria-label="音声ファイル"><div id="ap"></div>
+  <label for="idt">日付</label><input type="date" id="idt" value="${ymd(new Date())}">
+  <div class="step"><i>2</i>文字起こし</div>
+  <div class="row" style="margin-top:6px"><button class="btn" id="stt" disabled>自動で文字起こし</button></div><p class="sub" id="sttmsg">${keys().openai ? '音声ファイルを選ぶと使えます。' : '設定（Log画面）でOpenAIのキーを入れると使えます。'}ボイスメモの文字起こしを貼り付けてもOKです。</p>
+  <textarea id="raw" style="min-height:120px" placeholder="文字起こしがここに入ります"></textarea>
+  <div class="step"><i>3</i>清書</div>
+  <p class="sub">Claudeが話し言葉を整え、項目に分けます。文字起こしの文章がAnthropicに送られます。</p>
+  <div class="row" style="margin-top:6px"><button class="btn" id="ai">AIで清書する</button></div><p class="sub" id="aimsg"></p>
+  <div id="cl"></div>
+  <div class="step"><i>4</i>確認</div><p class="sub">種類を選び、文言を直してください。</p>
+  <ul class="cand" id="cand"></ul><button class="chip" id="addc" style="margin-top:10px">＋ 項目を追加</button>
+  <div class="step"><i>5</i>登録</div>
+  <label style="display:flex;gap:10px;align-items:center;font-weight:500"><input type="checkbox" id="keepClean" checked style="width:22px;height:22px"> 清書の全文もメモとして残す</label>
+  <div class="row"><button class="btn" id="ic">閉じる</button><button class="btn p" id="is" disabled>登録する</button></div>`;
+  sheet(html, p => {
+    const af = p.querySelector('#af'), raw = p.querySelector('#raw');
+    af.onchange = () => {
+      const f = af.files[0]; if (!f) return;
+      if (audioUrl) URL.revokeObjectURL(audioUrl); audioUrl = URL.createObjectURL(f);
+      p.querySelector('#ap').innerHTML = `<audio controls src="${audioUrl}"></audio><p class="sub">${esc(f.name)}</p>`;
+      if (f.lastModified) p.querySelector('#idt').value = ymd(f.lastModified);
+      p.querySelector('#stt').disabled = !keys().openai;
+      if (f.size > 25 * 1024 * 1024) p.querySelector('#sttmsg').textContent = 'ファイルが25MBを超えているため、自動文字起こしできません（約50分以上の録音）。';
+    };
+    p.querySelector('#stt').onclick = async () => {
+      const f = af.files[0], b = p.querySelector('#stt'), msg = p.querySelector('#sttmsg');
+      if (!f) return;
+      b.disabled = true; msg.textContent = '文字起こししています…（1〜2分かかることがあります）';
+      try { raw.value = await transcribe(f); msg.textContent = '文字起こしが終わりました。必要なら直してから清書へ。'; }
+      catch (e) { msg.textContent = '文字起こしに失敗しました：' + (e.message || e); }
+      b.disabled = false;
+    };
+    const drawCand = () => {
+      p.querySelector('#cand').innerHTML = cand.map((c, k) => `<li><input value="${esc(c.text)}" data-k="${k}" aria-label="項目${k + 1}"><button class="x" data-x="${k}" aria-label="項目を削除">×</button>
+        <div class="seg" role="group" aria-label="種類">${[['task', 'タスク'], ['memo', 'メモ'], ['inbox', 'Inbox']].map(([v, l]) => `<button data-kd="${k}" data-v="${v}" aria-pressed="${c.kind === v}">${l}</button>`).join('')}</div></li>`).join('');
+      p.querySelector('#is').disabled = !cand.some(c => c.text.trim());
+    };
+    p.querySelector('#cand').addEventListener('input', e => { const k = e.target.dataset.k; if (k != null) { cand[+k].text = e.target.value; p.querySelector('#is').disabled = !cand.some(c => c.text.trim()); } });
+    p.querySelector('#cand').addEventListener('click', e => {
+      const x = e.target.closest('[data-x]'); if (x) { cand.splice(+x.dataset.x, 1); drawCand(); }
+      const kd = e.target.closest('[data-kd]'); if (kd) { cand[+kd.dataset.kd].kind = kd.dataset.v; drawCand(); }
+    });
+    p.querySelector('#addc').onclick = () => { cand.push({ text: '', kind: 'task' }); drawCand(); p.querySelector(`[data-k="${cand.length - 1}"]`).focus(); };
+    const drawClean = () => { p.querySelector('#cl').innerHTML = clean ? `<label for="clt">清書</label><textarea id="clt" style="min-height:120px">${esc(clean)}</textarea>` : ''; const c = p.querySelector('#clt'); if (c) c.oninput = () => clean = c.value; };
+    p.querySelector('#ai').onclick = async () => {
+      const t = raw.value.trim(), msg = p.querySelector('#aimsg'), b = p.querySelector('#ai');
+      if (!t) { msg.textContent = '先に文字起こしを貼り付けてください'; raw.focus(); return; }
+      b.disabled = true; msg.textContent = '清書しています…';
+      try {
+        const r = await askClaude(`以下はランニング中に録音したボイスメモの自動文字起こしです。誤変換を含むことがあります。
+1) clean: 話し言葉（えーと、あの、等）を取り除き、意味を変えずに読みやすい文章に清書する。誤変換は文脈から明らかな場合のみ直す。
+2) items: 気になったこと・やること・調べたいこと・考えを、チェックリスト1項目ずつ（各40字程度まで）に分ける。行動や調査が必要なものは kind "task"、考えや記録は kind "memo"。
+固有名詞・アプリ名は残し、内容を足さないこと。
+次のJSONだけを返す：{"clean":"...","items":[{"text":"...","kind":"task"}]}
+
+文字起こし：
+${t}`);
+        const m = r.match(/\{[\s\S]*\}/); const j = JSON.parse(m ? m[0] : r);
+        clean = String(j.clean || ''); cand = (j.items || []).map(x => ({ text: String(x.text || ''), kind: x.kind === 'memo' ? 'memo' : 'task' })).filter(x => x.text.trim());
+        msg.textContent = `${cand.length}項目に分けました。下で確認してください。`;
+      } catch (e) {
+        clean = t; cand = t.split(/\n|。/).map(s => s.replace(/^[\s・\-*●○□☐]+/, '').trim()).filter(Boolean).map(text => ({ text, kind: 'task' }));
+        msg.textContent = (keys().anthropic ? 'AIの清書に失敗したため（' + (e.message || e) + '）' : 'AnthropicのキーがないためAIは使わず、') + '文ごとに分けました';
+      }
+      b.disabled = false; drawClean(); drawCand();
+    };
+    p.querySelector('#ic').onclick = closeSheet;
+    p.querySelector('#is').onclick = () => {
+      const d = p.querySelector('#idt').value || ymd(new Date());
+      const list = cand.map(c => ({ ...c, text: c.text.trim() })).filter(c => c.text);
+      let nt = 0, nm = 0, ni = 0;
+      for (const c of list) { if (c.kind === 'task') { addTask(c.text, d, 'voice'); nt++; } else if (c.kind === 'memo') { addNote(c.text, d, 'memo'); nm++; } else { addNote(c.text, d, 'inbox'); ni++; } }
+      const full = (clean || raw.value).trim();
+      if (p.querySelector('#keepClean').checked && full) addNote(full, d, 'memo');
+      save(); closeSheet(); toast(`登録：タスク${nt}・メモ${nm}・Inbox${ni}`);
+    };
+  }, () => { if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; } });
+}
+
+/* ---------- 操作 ---------- */
+let workT;
+$('fab').onclick = quickMemo;
+document.addEventListener('input', e => {
+  if (e.target.id === 'q') { prefs.q = e.target.value; LS.set('fn-prefs', prefs); const pos = e.target.selectionStart; render(); const q = $('q'); q.focus(); q.setSelectionRange(pos, pos); }
+  if (e.target.id === 'work') { const t = byId(e.target.dataset.id); if (t) { t.work = e.target.value; clearTimeout(workT); workT = setTimeout(save, 600); } }
+});
+$('main').addEventListener('click', e => {
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const id = el.dataset.id, t = id && byId(id), n = id && S.notes.find(x => x.id === id);
+  switch (el.dataset.act) {
+    case 'check':
+      if (!t) return;
+      if (t.status === 'NOW') return doneFlow(t);
+      if (t.status === 'DONE') { t.status = 'NEXT'; t.completedAt = null; ev('reopen', t.id); }
+      else { const prev = t.status; t.status = 'DONE'; t.completedAt = iso(); ev('done', t.id); save(); render(); return toast('完了にしました', () => { t.status = prev; t.completedAt = null; save(); render(); }); }
+      save(); render(); break;
+    case 'task': t && taskSheet(t); break;
+    case 'note': n && noteSheet(n); break;
+    case 'start': t && startFlow(t); break;
+    case 'up': case 'down': {
+      const nx = S.tasks.filter(x => x.status === 'NEXT').sort((a, b) => a.order - b.order); const i = nx.indexOf(t), j = el.dataset.act === 'up' ? i - 1 : i + 1;
+      if (j < 0 || j >= nx.length) return; [nx[i].order, nx[j].order] = [nx[j].order, nx[i].order]; save(); render(); break; }
+    case 'filter': prefs.filter = el.dataset.v; LS.set('fn-prefs', prefs); render(); break;
+    case 'intake': intake(); break;
+    case 'quick': quickMemo(); break;
+    case 'toTask': if (n) { addTask(n.body, n.date, n.id); S.notes = S.notes.filter(x => x !== n); save(); render(); toast('「次にやる」に追加しました'); } break;
+    case 'toMemo': if (n) { n.kind = 'memo'; save(); render(); toast('通常メモにしました'); } break;
+    case 'toHold': if (n) { n.kind = 'hold'; save(); render(); } break;
+    case 'toInbox': if (n) { n.kind = 'inbox'; save(); render(); } break;
+    case 'delNote': if (n) { const i = S.notes.indexOf(n); S.notes.splice(i, 1); save(); render(); toast('削除しました', () => { S.notes.splice(i, 0, n); save(); render(); }); } break;
+    case 'goal': if (t) goalChange(t); break;
+    case 'pause': gate({ mode: 'pause' }); break;
+    case 'done': t && doneFlow(t); break;
+    case 'urgent': if (t) { pauseNow('urgent', ''); ev('urgent', t.id, 'urgent'); save(); render(); toast('中断しました。落ち着いたらNowから再開できます'); } break;
+    case 'backup': navigator.clipboard.writeText(JSON.stringify(S)).then(() => toast('コピーしました。メモ等に貼って保管してください'), () => toast('コピーできませんでした')); break;
+    case 'restore': restore(); break;
+    case 'settings': settings(); break;
+    case 'export': { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' })); a.download = `focus-notes-${ymd(new Date())}.json`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); break; }
+  }
+});
+function doneFlow(t) { confirmBox('完了にしますか？', t.title, '完了にする', () => { t.status = 'DONE'; t.completedAt = iso(); ev('done', t.id); save(); toast('お疲れさまでした'); }); }
+function goalChange(t) {
+  sheet(`<h3>完了条件を変更</h3><p class="sub">いま：${esc(t.goal)}</p><label for="ng">新しい完了条件</label><textarea id="ng" style="min-height:70px">${esc(t.goal)}</textarea><label for="nr">変更する理由（必須）</label><input id="nr">
+  <div class="row"><button class="btn" id="x">やめる</button><button class="btn p" id="ok" disabled>変更</button></div>`, p => {
+    const g = p.querySelector('#ng'), r = p.querySelector('#nr'), ok = p.querySelector('#ok');
+    const chk = () => ok.disabled = !g.value.trim() || !r.value.trim() || g.value.trim() === t.goal; g.oninput = r.oninput = chk;
+    p.querySelector('#x').onclick = closeSheet;
+    ok.onclick = () => { ev('goal', t.id, r.value.trim(), { old: t.goal, new: g.value.trim() }); t.goal = g.value.trim(); save(); closeSheet(); };
+  });
+}
+function settings() {
+  const k = keys();
+  sheet(`<h3>設定</h3><p class="sub">キーはこの端末のSafari内にだけ保存され、OpenAIとAnthropic以外には送られません。</p>
+  <label for="ko">OpenAI APIキー（文字起こし）</label><input id="ko" type="password" autocomplete="off" value="${esc(k.openai)}" placeholder="sk-...">
+  <label for="ks">文字起こしモデル</label><select id="ks"><option value="whisper-1">whisper-1（長い録音に強い）</option><option value="gpt-4o-transcribe">gpt-4o-transcribe（高精度・失敗時はwhisper-1）</option></select>
+  <label for="ka">Anthropic APIキー（清書）</label><input id="ka" type="password" autocomplete="off" value="${esc(k.anthropic)}" placeholder="sk-ant-...">
+  <label for="km">清書モデル</label><input id="km" value="${esc(k.aiModel)}">
+  <div class="row"><button class="btn" id="x">閉じる</button><button class="btn p" id="ok">保存</button></div>`, p => {
+    p.querySelector('#ks').value = k.sttModel;
+    p.querySelector('#x').onclick = closeSheet;
+    p.querySelector('#ok').onclick = () => { LS.set('fn-keys', { openai: p.querySelector('#ko').value.trim(), anthropic: p.querySelector('#ka').value.trim(), sttModel: p.querySelector('#ks').value, aiModel: p.querySelector('#km').value.trim() || 'claude-haiku-5-5' }); closeSheet(); toast('保存しました'); };
+  });
+}
+function restore() {
+  sheet(`<h3>バックアップから復元</h3><p class="sub">書き出したファイルを選ぶか、コピーしたバックアップを貼り付けます。今のデータは置き換わります。</p><input type="file" id="rf" accept="application/json,.json" aria-label="バックアップファイル"><textarea id="rj" style="min-height:140px;margin-top:10px" placeholder="または、ここに貼り付け"></textarea><p class="sub" id="rm"></p>
+  <div class="row"><button class="btn" id="x">やめる</button><button class="btn p" id="ok">復元</button></div>`, p => {
+    p.querySelector('#x').onclick = closeSheet;
+    p.querySelector('#rf').onchange = async e => { const f = e.target.files[0]; if (f) p.querySelector('#rj').value = await f.text(); };
+    p.querySelector('#ok').onclick = () => {
+      try {
+        const j = JSON.parse(p.querySelector('#rj').value);
+        if (!Array.isArray(j.tasks) || !Array.isArray(j.notes) || !Array.isArray(j.events)) throw new Error('形式が違います');
+        if (j.tasks.filter(x => x.status === 'NOW').length > 1) throw new Error('実行中が2件以上あります');
+        if (j.tasks.some(x => !x.id || !x.title || !['NEXT', 'NOW', 'PAUSE', 'DONE'].includes(x.status))) throw new Error('壊れたタスクがあります');
+        S = normalize(j); save(); closeSheet(); toast('復元しました');
+      } catch (e) { p.querySelector('#rm').textContent = '復元できません：' + (e.message || '読み取れません'); }
+    };
+  });
+}
+
+(async () => {
+  try { await DB.open(); const x = await DB.get('state'); if (x) S = normalize(x); else { const m = LS.get('fn-mirror'); if (m) { S = normalize(m); save(); } } }
+  catch (e) { const m = LS.get('fn-mirror'); if (m) S = normalize(m); toast('端末の保存領域が使えないため、簡易保存で動いています'); }
+  try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+  const h = location.hash.slice(1);
+  tab = ['now', 'inbox', 'review', 'log'].includes(h) ? h : nowT() ? 'now' : 'review';
+  render();
+})();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>

@@ -263,7 +263,7 @@ function vLog() {
   <div class="card"><p class="lab">バックアップ</p><p class="sub">データはこのiPhoneのSafari内にだけ保存されています。Safariの履歴とデータを消すと消えるので、ときどき書き出しておくと安心です。</p>
   <div class="row"><button class="btn" data-act="backup">コピー</button><button class="btn" data-act="export">ファイルに書き出す</button></div>
   <div class="row" style="margin-top:10px"><button class="btn g" data-act="restore">復元する</button></div></div>
-  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.2</p>`;
+  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.3</p>`;
 }
 
 function render() {
@@ -386,13 +386,75 @@ async function transcribe(file) {
   try { return await call(k.sttModel); }
   catch (e) { if (k.sttModel !== 'whisper-1') return await call('whisper-1'); throw e; }
 }
-async function askClaude(prompt) {
+/* 清書：tool_choice で形式を固定し、必ず {clean, items} を受け取る */
+const CLEAN_TOOL = {
+  name: 'save_cleanup',
+  description: 'ボイスメモの清書結果と、チェックリスト項目を保存する',
+  input_schema: {
+    type: 'object',
+    properties: {
+      clean: { type: 'string', description: '話し言葉を取り除き、意味を変えずに読みやすく整えた全文' },
+      items: { type: 'array', description: 'チェックリスト項目。1項目40字程度まで', items: { type: 'object', properties: { text: { type: 'string' }, kind: { type: 'string', enum: ['task', 'memo'] } }, required: ['text', 'kind'] } }
+    },
+    required: ['clean', 'items']
+  }
+};
+const CLEAN_PROMPT = t => `以下はランニング中に録音したボイスメモの自動文字起こしです（複数の録音は改行で区切られています）。誤変換を含むことがあります。
+- clean：話し言葉（えーと、あの、等）を取り除き、意味を変えずに読みやすい文章に清書する。誤変換は文脈から明らかな場合のみ直す。
+- items：気になったこと・やること・調べたいこと・考えを、チェックリスト1項目ずつ（各40字程度まで）に分ける。行動や調査が必要なものは kind "task"、考えや記録は kind "memo"。
+固有名詞・アプリ名は残し、内容を足さないこと。結果は必ず save_cleanup ツールで返すこと。
+
+<transcript>
+${t}
+</transcript>`;
+function parseCleanup(j) {
+  const tu = (j.content || []).find(c => c.type === 'tool_use' && c.input);
+  let o = tu ? tu.input : null;
+  if (!o) {
+    const txt = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('').replace(/```(?:json)?/g, '');
+    const m = txt.match(/\{[\s\S]*\}/);
+    try { o = m ? JSON.parse(m[0]) : null; } catch (e) { o = null; }
+    if (!o) throw new Error('AIの返答を読み取れませんでした' + (txt ? '：' + txt.slice(0, 60) : ''));
+  }
+  if (typeof o.items === 'string') { try { o.items = JSON.parse(o.items); } catch (e) {} }
+  const items = (Array.isArray(o.items) ? o.items : []).map(x => typeof x === 'string' ? { text: x, kind: 'task' } : x)
+    .map(x => ({ text: String(x?.text || '').trim(), kind: x?.kind === 'memo' ? 'memo' : 'task' })).filter(x => x.text);
+  return { clean: String(o.clean || '').trim(), items };
+}
+async function cleanup(t) {
   const k = keys(); if (!k.anthropic) throw new Error('Anthropicのキーが未設定です');
-  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': k.anthropic, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: k.aiModel || 'claude-haiku-5-5', max_tokens: 4000, messages: [{ role: 'user', content: prompt }] }) });
+  let r;
+  try {
+    r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': k.anthropic, 'anthropic-version': '2023-06-01', 'content-type': 'application/json', 'anthropic-dangerous-direct-browser-access': 'true' },
+      body: JSON.stringify({ model: k.aiModel || 'claude-haiku-5-5', max_tokens: 8000, tools: [CLEAN_TOOL], tool_choice: { type: 'tool', name: 'save_cleanup' }, messages: [{ role: 'user', content: CLEAN_PROMPT(t) }] }) });
+  } catch (e) { throw new Error('通信できませんでした。電波を確認してください'); }
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error?.message || 'HTTP ' + r.status);
-  return (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+  if (!r.ok) {
+    const m = j.error?.message || 'HTTP ' + r.status;
+    if (r.status === 401) throw new Error('APIキーが正しくありません（' + m + '）');
+    if (/credit|balance/i.test(m)) throw new Error('Anthropicの残高が足りません（' + m + '）');
+    if (r.status === 404 || /model/i.test(m)) throw new Error('清書モデル名を確認してください（' + m + '）');
+    throw new Error(m);
+  }
+  if (j.stop_reason === 'max_tokens') throw new Error('文章が長すぎて途中で切れました。録音を分けて試してください');
+  return parseCleanup(j);
+}
+/* ショートカットから届いた文字に、OpenAIのエラー文が混ざっていないか調べる */
+function sttErrors(t) {
+  const errs = [], good = [];
+  for (const line of t.split(/\n+/)) {
+    const s = line.trim(); if (!s) continue;
+    let o = null; if (s.startsWith('{')) { try { o = JSON.parse(s); } catch (e) {} }
+    if (o && o.error) errs.push(String(o.error.message || o.error.type || 'エラー')); else good.push(line);
+  }
+  if (!errs.length) return null;
+  const m = errs[0];
+  const hint = /'file'/.test(m) || /file/i.test(m) && /missing|required/i.test(m)
+    ? 'ショートカットの「URLの内容を取得」で、録音ファイルが送られていません。フォームの file 欄の種類が「ファイル」、キーが半角小文字の file、値が「繰り返し項目」になっているか確認してください。'
+    : /api key|Incorrect|401/i.test(m) ? 'ショートカットのOpenAIのAPIキーが正しくありません。Authorization の値を「Bearer 」＋キーにしてください。'
+    : /quota|billing|credit/i.test(m) ? 'OpenAIの残高が足りません。'
+    : 'ショートカットの文字起こしでエラーが出ています（' + m.slice(0, 80) + '）。';
+  return { hint, count: errs.length, good: good.join('\n').trim() };
 }
 
 /* ---------- ボイスメモ取り込み ---------- */
@@ -421,7 +483,13 @@ function intake(opts = {}) {
   <div class="row"><button class="btn" id="ic">閉じる</button><button class="btn p" id="is" disabled>登録する</button></div>`;
   sheet(html, p => {
     const af = p.querySelector('#af'), raw = p.querySelector('#raw');
-    if (fromClip) { raw.value = opts.text; if (opts.text && keys().anthropic) setTimeout(() => p.querySelector('#ai').click(), 0); else if (!opts.text) raw.focus(); }
+    if (fromClip) {
+      raw.value = opts.text;
+      const se = opts.text && sttErrors(opts.text);
+      if (se && !se.good) p.querySelector('#sttmsg').textContent = '文字起こしではなくエラーが届きました。' + se.hint;
+      else if (opts.text && keys().anthropic) setTimeout(() => p.querySelector('#ai').click(), 0);
+      else if (!opts.text) raw.focus();
+    }
     af.onchange = () => {
       const f = af.files[0]; if (!f) return;
       if (audioUrl) URL.revokeObjectURL(audioUrl); audioUrl = URL.createObjectURL(f);
@@ -451,21 +519,19 @@ function intake(opts = {}) {
     p.querySelector('#addc').onclick = () => { cand.push({ text: '', kind: 'task' }); drawCand(); p.querySelector(`[data-k="${cand.length - 1}"]`).focus(); };
     const drawClean = () => { p.querySelector('#cl').innerHTML = clean ? `<label for="clt">清書</label><textarea id="clt" style="min-height:120px">${esc(clean)}</textarea>` : ''; const c = p.querySelector('#clt'); if (c) c.oninput = () => clean = c.value; };
     p.querySelector('#ai').onclick = async () => {
-      const t = raw.value.trim(), msg = p.querySelector('#aimsg'), b = p.querySelector('#ai');
+      let t = raw.value.trim(); const msg = p.querySelector('#aimsg'), b = p.querySelector('#ai');
       if (!t) { msg.textContent = '先に文字起こしを貼り付けてください'; raw.focus(); return; }
-      b.disabled = true; msg.textContent = '清書しています…';
+      const se = sttErrors(t);
+      if (se) {
+        if (!se.good) { msg.textContent = '清書できません：' + se.hint; return; }
+        t = se.good; raw.value = t; msg.textContent = `エラーの${se.count}件を除いて清書します。${se.hint}`;
+      }
+      b.disabled = true; if (!se) msg.textContent = '清書しています…';
       try {
-        const r = await askClaude(`以下はランニング中に録音したボイスメモの自動文字起こしです。誤変換を含むことがあります。
-1) clean: 話し言葉（えーと、あの、等）を取り除き、意味を変えずに読みやすい文章に清書する。誤変換は文脈から明らかな場合のみ直す。
-2) items: 気になったこと・やること・調べたいこと・考えを、チェックリスト1項目ずつ（各40字程度まで）に分ける。行動や調査が必要なものは kind "task"、考えや記録は kind "memo"。
-固有名詞・アプリ名は残し、内容を足さないこと。
-次のJSONだけを返す：{"clean":"...","items":[{"text":"...","kind":"task"}]}
-
-文字起こし：
-${t}`);
-        const m = r.match(/\{[\s\S]*\}/); const j = JSON.parse(m ? m[0] : r);
-        clean = String(j.clean || ''); cand = (j.items || []).map(x => ({ text: String(x.text || ''), kind: x.kind === 'memo' ? 'memo' : 'task' })).filter(x => x.text.trim());
-        msg.textContent = `${cand.length}項目に分けました。下で確認してください。`;
+        const res = await cleanup(t);
+        if (!res.items.length) throw new Error('項目が見つかりませんでした');
+        clean = res.clean || t; cand = res.items;
+        msg.textContent = `${cand.length}項目に分けました。下で確認してください。` + (se ? `（エラーの${se.count}件は除外）` : '');
       } catch (e) {
         clean = t; cand = t.split(/\n|。/).map(s => s.replace(/^[\s・\-*●○□☐]+/, '').trim()).filter(Boolean).map(text => ({ text, kind: 'task' }));
         msg.textContent = (keys().anthropic ? 'AIの清書に失敗したため（' + (e.message || e) + '）' : 'AnthropicのキーがないためAIは使わず、') + '文ごとに分けました';

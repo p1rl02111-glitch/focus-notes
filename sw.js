@@ -1,5 +1,5 @@
 // Focus Notes service worker: アプリ本体をキャッシュしてオフラインで起動する
-const VERSION = 'fn-v1.2.0';
+const VERSION = 'fn-v1.3.0';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
 self.addEventListener('install', e => {

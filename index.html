@@ -225,6 +225,7 @@ function vInbox() {
   const list = inbox.length ? grouped : '<p class="empty">未整理のメモはありません</p>';
   return `<h1>Inbox</h1>
   <button class="intake" data-act="intake"><span class="mic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1c1c1e" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><span><b>ボイスメモを取り込む</b><span>音声 → 文字起こし → 清書 → 確認 → 登録</span></span></button>
+  <button class="intake" data-act="clip" style="margin-top:10px"><span class="mic" style="background:var(--ink)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--bg)" stroke-width="2.2" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg></span><span><b>コピーした文字起こしから始める</b><span>ショートカットで送った録音は ② から</span></span></button>
   ${focus ? `<div class="banner" style="margin-top:12px">集中中です。思いつきは保存だけして、整理は作業のあとで。</div><details><summary>未整理メモを表示（${inbox.length}件）</summary>${list}</details>` : list}
   ${hold.length ? `<details><summary>保留（${hold.length}件）</summary><ul>${hold.map(n => `<li class="it"><span class="tx" data-act="note" data-id="${esc(n.id)}">${esc(n.body)}</span><button class="chip" data-act="toInbox" data-id="${esc(n.id)}">戻す</button></li>`).join('')}</ul></details>` : ''}`;
 }
@@ -263,7 +264,7 @@ function vLog() {
   <div class="card"><p class="lab">バックアップ</p><p class="sub">データはこのiPhoneのSafari内にだけ保存されています。Safariの履歴とデータを消すと消えるので、ときどき書き出しておくと安心です。</p>
   <div class="row"><button class="btn" data-act="backup">コピー</button><button class="btn" data-act="export">ファイルに書き出す</button></div>
   <div class="row" style="margin-top:10px"><button class="btn g" data-act="restore">復元する</button></div></div>
-  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.0</p>`;
+  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.1</p>`;
 }
 
 function render() {
@@ -397,15 +398,18 @@ async function askClaude(prompt) {
 
 /* ---------- ボイスメモ取り込み ---------- */
 let audioUrl = null;
-function intake() {
+function intake(opts = {}) {
   let cand = [], clean = '';
-  const html = `<h3>ボイスメモを取り込む</h3>
+  const fromClip = opts.text != null;
+  const html = `<h3>${fromClip ? 'コピーした文字起こしから' : 'ボイスメモを取り込む'}</h3>
+  <div ${fromClip ? 'hidden' : ''}>
   <div class="step"><i>1</i>音声ファイル</div>
   <p class="sub">ボイスメモで録音を開き「共有 → "ファイル"に保存」したものを選びます。確認しながら聞き直せます。</p>
   <input type="file" id="af" accept="audio/*,.m4a,.mp3,.wav,.aac" aria-label="音声ファイル"><div id="ap"></div>
+  </div>
   <label for="idt">日付</label><input type="date" id="idt" value="${ymd(new Date())}">
   <div class="step"><i>2</i>文字起こし</div>
-  <div class="row" style="margin-top:6px"><button class="btn" id="stt" disabled>自動で文字起こし</button></div><p class="sub" id="sttmsg">${keys().openai ? '音声ファイルを選ぶと使えます。' : '設定（Log画面）でOpenAIのキーを入れると使えます。'}ボイスメモの文字起こしを貼り付けてもOKです。</p>
+  ${fromClip ? `<p class="sub" id="sttmsg">${opts.text ? 'ショートカットでコピーした文字起こしを入れました。' : 'コピーした文字が読み取れませんでした。下の欄を長押しして「ペースト」してください。'}</p><button id="stt" hidden></button>` : `<div class="row" style="margin-top:6px"><button class="btn" id="stt" disabled>自動で文字起こし</button></div><p class="sub" id="sttmsg">${keys().openai ? '音声ファイルを選ぶと使えます。' : '設定（Log画面）でOpenAIのキーを入れると使えます。'}ボイスメモの文字起こしを貼り付けてもOKです。</p>`}
   <textarea id="raw" style="min-height:120px" placeholder="文字起こしがここに入ります"></textarea>
   <div class="step"><i>3</i>清書</div>
   <p class="sub">Claudeが話し言葉を整え、項目に分けます。文字起こしの文章がAnthropicに送られます。</p>
@@ -418,6 +422,7 @@ function intake() {
   <div class="row"><button class="btn" id="ic">閉じる</button><button class="btn p" id="is" disabled>登録する</button></div>`;
   sheet(html, p => {
     const af = p.querySelector('#af'), raw = p.querySelector('#raw');
+    if (fromClip) { raw.value = opts.text; if (opts.text && keys().anthropic) setTimeout(() => p.querySelector('#ai').click(), 0); else if (!opts.text) raw.focus(); }
     af.onchange = () => {
       const f = af.files[0]; if (!f) return;
       if (audioUrl) URL.revokeObjectURL(audioUrl); audioUrl = URL.createObjectURL(f);
@@ -506,6 +511,11 @@ $('main').addEventListener('click', e => {
       if (j < 0 || j >= nx.length) return; [nx[i].order, nx[j].order] = [nx[j].order, nx[i].order]; save(); render(); break; }
     case 'filter': prefs.filter = el.dataset.v; LS.set('fn-prefs', prefs); render(); break;
     case 'intake': intake(); break;
+    case 'clip': {
+      const go = t => intake({ text: String(t || '').replace(/^【Focus Notes】.*\n?/, '').trim() });
+      if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(go, () => go(''));
+      else go('');
+      break; }
     case 'quick': quickMemo(); break;
     case 'toTask': if (n) { addTask(n.body, n.date, n.id); S.notes = S.notes.filter(x => x !== n); save(); render(); toast('「次にやる」に追加しました'); } break;
     case 'toMemo': if (n) { n.kind = 'memo'; save(); render(); toast('通常メモにしました'); } break;

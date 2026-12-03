@@ -130,6 +130,9 @@ const EMPTY = () => ({ v: 1, t: 0, notes: [], tasks: [], events: [], trash: [] }
 let S = EMPTY();
 function normalize(x) {
   x.notes ||= []; x.tasks ||= []; x.events ||= []; x.trash ||= [];
+  // 完了済みタスクはゴミ箱へ（v1.5〜：完了＝ゴミ箱）
+  for (const t of x.tasks.filter(t => t.status === 'DONE')) x.trash.unshift({ type: 'task', item: t, deletedAt: t.completedAt || t.createdAt || new Date().toISOString(), reason: 'done' });
+  x.tasks = x.tasks.filter(t => t.status !== 'DONE');
   for (const t of x.tasks) { t.createdAt ||= t.date + 'T00:00:00Z'; t.goal ??= ''; t.due ??= ''; t.excl ??= ''; t.resume ??= ''; t.work ??= ''; if (t.status === 'DONE') t.completedAt ||= t.createdAt; }
   return x;
 }
@@ -184,16 +187,28 @@ function trashNote(n) {
   S.notes.splice(i, 1); S.trash.unshift({ type: 'note', item: n, deletedAt: iso() });
   save(); render(); toast('ゴミ箱に移しました', () => restoreTrash(n.id));
 }
-function restoreTrash(id) {
+function completeTask(t) {
+  const i = S.tasks.indexOf(t); if (i < 0) return;
+  const prev = t.status;
+  S.tasks.splice(i, 1); t.status = 'DONE'; t.completedAt = iso(); ev('done', t.id);
+  S.trash.unshift({ type: 'task', item: t, deletedAt: t.completedAt, reason: 'done' });
+  save(); render();
+  toast('完了しました（ゴミ箱へ）', () => { restoreTrash(t.id, prev); });
+}
+function restoreTrash(id, as) {
   const i = S.trash.findIndex(x => x.item.id === id); if (i < 0) return;
   const x = S.trash.splice(i, 1)[0];
-  if (x.type === 'task') { S.tasks.push(x.item); ev('restore', x.item.id); } else S.notes.unshift(x.item);
+  if (x.type === 'task') {
+    if (x.item.status === 'DONE') { x.item.status = as && as !== 'NOW' ? as : 'NEXT'; x.item.completedAt = null; if (as === 'NOW' && !nowT()) x.item.status = 'NOW'; ev('reopen', x.item.id); }
+    else ev('restore', x.item.id);
+    S.tasks.push(x.item);
+  } else S.notes.unshift(x.item);
   save(); render();
 }
 function trashSheet() {
   const list = S.trash;
-  sheet(`<h3>ゴミ箱</h3><p class="sub">削除したタスクとメモはここに残ります。「戻す」で元の場所に戻せます。</p>
-  ${list.length ? `<ul>${list.map(x => `<li class="it" style="display:block"><div class="tx" style="cursor:default"><span class="tag">${x.type === 'task' ? 'タスク' : 'メモ'}</span>${esc((x.type === 'task' ? x.item.title : x.item.body).slice(0, 90))}<small>${esc(fmtT(x.deletedAt))} に削除</small></div>
+  sheet(`<h3>ゴミ箱</h3><p class="sub">完了したタスクと、削除したタスク・メモがここに入ります。「戻す」で元の場所に戻せます（完了したタスクは未完了に戻ります）。</p>
+  ${list.length ? `<ul>${list.map(x => `<li class="it" style="display:block"><div class="tx" style="cursor:default"><span class="tag ${x.reason === 'done' ? 'n' : ''}">${x.reason === 'done' ? '完了' : x.type === 'task' ? 'タスク' : 'メモ'}</span>${esc((x.type === 'task' ? x.item.title : x.item.body).slice(0, 90))}<small>${esc(fmtT(x.deletedAt))} に${x.reason === 'done' ? '完了' : '削除'}</small></div>
     <div class="acts"><button class="chip p" data-rs="${esc(x.item.id)}">戻す</button><button class="chip r" data-rm="${esc(x.item.id)}">完全に削除</button></div></li>`).join('')}</ul>
   <div class="row"><button class="btn" id="tx">閉じる</button><button class="btn" id="te" style="color:var(--red)">ゴミ箱を空にする</button></div>` : `<p class="empty">ゴミ箱は空です</p><div class="row"><button class="btn" id="tx">閉じる</button></div>`}`, p => {
     p.querySelector('#tx').onclick = closeSheet;
@@ -328,14 +343,14 @@ function vLog() {
   const name = id => byId(id)?.title || S.trash.find(x => x.item.id === id)?.item.title || S.events.find(e => e.taskId === id && e.meta?.title)?.meta.title || '（削除済み）';
   return `<h1>Log</h1>
   ${evs.length ? `<ul class="log">${evs.map(e => `<li><time>${esc(fmtT(e.ts))}</time><span><b>${esc(EVL[e.type] || e.type)}</b> ${esc(name(e.taskId))}${e.reason ? `<br><span class="sub">理由：${esc(REASONS[e.reason] || e.reason)}</span>` : ''}${e.meta?.resume ? `<br><span class="sub">再開点：${esc(e.meta.resume)}</span>` : ''}</span></li>`).join('')}</ul>` : '<p class="empty">まだ履歴はありません</p>'}
-  <div class="card"><p class="lab">ゴミ箱</p><p class="sub">削除したタスクとメモ：${S.trash.length}件</p><div class="row"><button class="btn" data-act="trash">ゴミ箱を開く</button></div></div>
+  <div class="card"><p class="lab">ゴミ箱</p><p class="sub">完了・削除したタスクとメモ：${S.trash.length}件</p><div class="row"><button class="btn" data-act="trash">ゴミ箱を開く</button></div></div>
   <div class="card"><p class="lab">設定</p><p class="sub">音声の自動文字起こし（OpenAI）と清書（Anthropic）のAPIキー。この端末にだけ保存されます。</p>
   <div class="row"><button class="btn" data-act="settings">APIキーとモデルを設定</button></div>
   <p class="sub">OpenAI：${keys().openai ? '設定済み' : '未設定'} · Anthropic：${keys().anthropic ? '設定済み' : '未設定'}</p></div>
   <div class="card"><p class="lab">バックアップ</p><p class="sub">データはこのiPhoneのSafari内にだけ保存されています。Safariの履歴とデータを消すと消えるので、ときどき書き出しておくと安心です。</p>
   <div class="row"><button class="btn" data-act="backup">コピー</button><button class="btn" data-act="export">ファイルに書き出す</button></div>
   <div class="row" style="margin-top:10px"><button class="btn g" data-act="restore">復元する</button></div></div>
-  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.4</p>`;
+  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.5</p>`;
 }
 
 function render() {
@@ -637,9 +652,7 @@ $('main').addEventListener('click', e => {
     case 'check':
       if (!t) return;
       if (t.status === 'NOW') return doneFlow(t);
-      if (t.status === 'DONE') { t.status = 'NEXT'; t.completedAt = null; ev('reopen', t.id); }
-      else { const prev = t.status; t.status = 'DONE'; t.completedAt = iso(); ev('done', t.id); save(); render(); return toast('完了にしました', () => { t.status = prev; t.completedAt = null; save(); render(); }); }
-      save(); render(); break;
+      completeTask(t); break;
     case 'task': t && taskSheet(t); break;
     case 'note': n && noteSheet(n); break;
     case 'start': t && startFlow(t); break;
@@ -672,7 +685,7 @@ $('main').addEventListener('click', e => {
     case 'export': { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' })); a.download = `focus-notes-${ymd(new Date())}.json`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); break; }
   }
 });
-function doneFlow(t) { confirmBox('完了にしますか？', t.title, '完了にする', () => { t.status = 'DONE'; t.completedAt = iso(); ev('done', t.id); save(); toast('お疲れさまでした'); }); }
+function doneFlow(t) { confirmBox('完了にしますか？', t.title + '（完了するとゴミ箱に移ります）', '完了にする', () => completeTask(t)); }
 function goalChange(t) {
   sheet(`<h3>完了条件を変更</h3><p class="sub">いま：${esc(t.goal)}</p><label for="ng">新しい完了条件</label><textarea id="ng" style="min-height:70px">${esc(t.goal)}</textarea><label for="nr">変更する理由（必須）</label><input id="nr">
   <div class="row"><button class="btn" id="x">やめる</button><button class="btn p" id="ok" disabled>変更</button></div>`, p => {

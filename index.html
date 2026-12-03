@@ -126,14 +126,14 @@ const fmtD = d => { const [y, m, dd] = d.split('-'); return `${y}/${+m}/${+dd}�
 const fmtT = s => { const d = new Date(s); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const LS = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 
-const EMPTY = () => ({ v: 1, t: 0, notes: [], tasks: [], events: [] });
+const EMPTY = () => ({ v: 1, t: 0, notes: [], tasks: [], events: [], trash: [] });
 let S = EMPTY();
 function normalize(x) {
-  x.notes ||= []; x.tasks ||= []; x.events ||= [];
+  x.notes ||= []; x.tasks ||= []; x.events ||= []; x.trash ||= [];
   for (const t of x.tasks) { t.createdAt ||= t.date + 'T00:00:00Z'; t.goal ??= ''; t.due ??= ''; t.excl ??= ''; t.resume ??= ''; t.work ??= ''; if (t.status === 'DONE') t.completedAt ||= t.createdAt; }
   return x;
 }
-const prefs = LS.get('fn-prefs') || { filter: 'open', q: '' };
+const prefs = Object.assign({ filter: 'open', q: '', inboxTab: 'inbox' }, LS.get('fn-prefs') || {});
 const keys = () => Object.assign({ openai: '', anthropic: '', sttModel: 'whisper-1', aiModel: 'claude-haiku-5-5' }, LS.get('fn-keys') || {});
 
 /* ---------- 保存（端末内 IndexedDB） ---------- */
@@ -172,8 +172,38 @@ function start(t, due, excl, gate) {
   if (S.tasks.filter(x => x.status === 'NOW').length > 1) { for (const x of S.tasks) if (x.status === 'NOW' && x !== t) x.status = 'PAUSE'; }
   return true;
 }
+/* ---------- ゴミ箱（削除は一旦ここへ） ---------- */
+function trashTask(t) {
+  const i = S.tasks.indexOf(t); if (i < 0) return;
+  S.tasks.splice(i, 1); if (t.status === 'NOW') t.status = 'NEXT';
+  S.trash.unshift({ type: 'task', item: t, deletedAt: iso() }); ev('del', t.id, '', { title: t.title });
+  save(); render(); toast('ゴミ箱に移しました', () => restoreTrash(t.id));
+}
+function trashNote(n) {
+  const i = S.notes.indexOf(n); if (i < 0) return;
+  S.notes.splice(i, 1); S.trash.unshift({ type: 'note', item: n, deletedAt: iso() });
+  save(); render(); toast('ゴミ箱に移しました', () => restoreTrash(n.id));
+}
+function restoreTrash(id) {
+  const i = S.trash.findIndex(x => x.item.id === id); if (i < 0) return;
+  const x = S.trash.splice(i, 1)[0];
+  if (x.type === 'task') { S.tasks.push(x.item); ev('restore', x.item.id); } else S.notes.unshift(x.item);
+  save(); render();
+}
+function trashSheet() {
+  const list = S.trash;
+  sheet(`<h3>ゴミ箱</h3><p class="sub">削除したタスクとメモはここに残ります。「戻す」で元の場所に戻せます。</p>
+  ${list.length ? `<ul>${list.map(x => `<li class="it" style="display:block"><div class="tx" style="cursor:default"><span class="tag">${x.type === 'task' ? 'タスク' : 'メモ'}</span>${esc((x.type === 'task' ? x.item.title : x.item.body).slice(0, 90))}<small>${esc(fmtT(x.deletedAt))} に削除</small></div>
+    <div class="acts"><button class="chip p" data-rs="${esc(x.item.id)}">戻す</button><button class="chip r" data-rm="${esc(x.item.id)}">完全に削除</button></div></li>`).join('')}</ul>
+  <div class="row"><button class="btn" id="tx">閉じる</button><button class="btn" id="te" style="color:var(--red)">ゴミ箱を空にする</button></div>` : `<p class="empty">ゴミ箱は空です</p><div class="row"><button class="btn" id="tx">閉じる</button></div>`}`, p => {
+    p.querySelector('#tx').onclick = closeSheet;
+    p.querySelectorAll('[data-rs]').forEach(b => b.onclick = () => { restoreTrash(b.dataset.rs); toast('元に戻しました'); trashSheet(); });
+    p.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => confirmBox('完全に削除しますか？', 'この操作は取り消せません。', '完全に削除', () => { S.trash = S.trash.filter(x => x.item.id !== b.dataset.rm); save(); setTimeout(trashSheet, 0); }, true));
+    const te = p.querySelector('#te'); if (te) te.onclick = () => confirmBox('ゴミ箱を空にしますか？', `${S.trash.length}件をすべて完全に削除します。この操作は取り消せません。`, '空にする', () => { S.trash = []; save(); toast('ゴミ箱を空にしました'); }, true);
+  });
+}
 const REASONS = { urgent: '緊急', dep: '依存関係', stuck: '行き詰まり', idea: '思いつき・気になる', rest: '休憩・その他' };
-const EVL = { create: '登録', start: '開始', pause: '中断', resume: '再開', done: '完了', reopen: '未完了に戻す', stash: '退避', goal: 'ゴール変更', del: '削除', urgent: '緊急解除' };
+const EVL = { restore: 'ゴミ箱から戻す', create: '登録', start: '開始', pause: '中断', resume: '再開', done: '完了', reopen: '未完了に戻す', stash: '退避', goal: 'ゴール変更', del: '削除', urgent: '緊急解除' };
 
 /* ---------- 画面 ---------- */
 let tab = 'review';
@@ -218,15 +248,55 @@ function vNow() {
 
 function vInbox() {
   const inbox = S.notes.filter(n => n.kind === 'inbox');
+  const memos = S.notes.filter(n => n.kind === 'memo');
   const hold = S.notes.filter(n => n.kind === 'hold');
-  const focus = !!nowT();
-  const grouped = group(inbox, n => n.date).map(([d, arr]) => `<h2>${esc(fmtD(d))}<span>${arr.length}件</span></h2><ul>${arr.map(n => `<li class="it" style="display:block"><div style="display:flex;gap:12px"><span class="mi">•</span><span class="tx" data-act="note" data-id="${esc(n.id)}">${esc(n.body)}</span></div>
-    <div class="acts" style="padding-left:38px"><button class="chip p" data-act="toTask" data-id="${esc(n.id)}">タスクに</button><button class="chip" data-act="toMemo" data-id="${esc(n.id)}">メモに</button><button class="chip" data-act="toHold" data-id="${esc(n.id)}">保留</button><button class="chip r" data-act="delNote" data-id="${esc(n.id)}">削除</button></div></li>`).join('')}</ul>`).join('');
-  const list = inbox.length ? grouped : '<p class="empty">未整理のメモはありません</p>';
+  const focus = !!nowT(), tabI = prefs.inboxTab !== 'memo';
+  const inboxList = inbox.length ? group(inbox, n => n.date).map(([d, arr]) => `<h2>${esc(fmtD(d))}<span>${arr.length}件</span></h2><ul>${arr.map(n => `<li class="it" style="display:block"><div style="display:flex;gap:12px"><span class="mi">•</span><span class="tx" data-act="note" data-id="${esc(n.id)}">${esc(n.body)}</span></div>
+    <div class="acts" style="padding-left:38px"><button class="chip p" data-act="toTask" data-id="${esc(n.id)}">タスクに</button><button class="chip" data-act="toMemo" data-id="${esc(n.id)}">メモに</button><button class="chip" data-act="toHold" data-id="${esc(n.id)}">保留</button><button class="chip r" data-act="delNote" data-id="${esc(n.id)}">削除</button></div></li>`).join('')}</ul>`).join('') : '<p class="empty">未整理のメモはありません</p>';
+  const memoList = memos.length ? group(memos, n => n.date).map(([d, arr]) => `<h2>${esc(fmtD(d))}<span>${arr.length}件</span></h2><ul>${arr.map(n => `<li class="it"><span class="mi" aria-hidden="true">≡</span><span class="tx" data-act="note" data-id="${esc(n.id)}" style="white-space:pre-wrap">${esc(n.body.length > 140 ? n.body.slice(0, 140) + '…' : n.body)}</span></li>`).join('')}</ul>`).join('') : '<p class="empty">メモはまだありません</p>';
+  const body = (tabI ? inboxList : memoList) + (tabI && hold.length ? `<details><summary>保留（${hold.length}件）</summary><ul>${hold.map(n => `<li class="it"><span class="tx" data-act="note" data-id="${esc(n.id)}">${esc(n.body)}</span><button class="chip" data-act="toInbox" data-id="${esc(n.id)}">戻す</button></li>`).join('')}</ul></details>` : '');
   return `<h1>Inbox</h1>
-  <button class="intake" data-act="clip"><span class="mic" style="background:var(--ink)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--bg)" stroke-width="2.2" stroke-linejoin="round"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg></span><span><b>コピーした文字起こしから始める</b><span>ショートカットで送った録音は ② から</span></span></button>
-  ${focus ? `<div class="banner" style="margin-top:12px">集中中です。思いつきは保存だけして、整理は作業のあとで。</div><details><summary>未整理メモを表示（${inbox.length}件）</summary>${list}</details>` : list}
-  ${hold.length ? `<details><summary>保留（${hold.length}件）</summary><ul>${hold.map(n => `<li class="it"><span class="tx" data-act="note" data-id="${esc(n.id)}">${esc(n.body)}</span><button class="chip" data-act="toInbox" data-id="${esc(n.id)}">戻す</button></li>`).join('')}</ul></details>` : ''}`;
+  <button class="intake" data-act="register"><span class="mic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1c1c1e" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span><span><b>メモを登録</b><span>ボイスメモの取り込み／手入力</span></span></button>
+  <div class="seg" role="group" aria-label="表示" style="margin-top:16px"><button data-act="itab" data-v="inbox" aria-pressed="${tabI}">未整理（${inbox.length}）</button><button data-act="itab" data-v="memo" aria-pressed="${!tabI}">メモ（${memos.length}）</button></div>
+  ${focus ? `<div class="banner" style="margin-top:12px">集中中です。思いつきは保存だけして、整理は作業のあとで。</div><details><summary>${tabI ? '未整理メモ' : 'メモ'}を表示</summary>${body}</details>` : body}`;
+}
+
+function registerSheet() {
+  sheet(`<h3>メモを登録</h3><p class="sub">登録のしかたを選んでください。</p>
+  <button class="intake" id="rv" style="margin-top:12px"><span class="mic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1c1c1e" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></span><span><b>ボイスメモを取り込む</b><span>ショートカットでコピーした文字起こしから（② から）</span></span></button>
+  <button class="intake" id="rm" style="margin-top:10px"><span class="mic" style="background:var(--ink)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--bg)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg></span><span><b>手で入力する</b><span>キーボードで書いて、メモ・タスク・未整理を選ぶ</span></span></button>
+  <div class="row"><button class="btn" id="rx">閉じる</button></div>`, p => {
+    p.querySelector('#rx').onclick = closeSheet;
+    p.querySelector('#rv').onclick = () => {
+      const go = t => intake({ text: String(t || '').replace(/^【Focus Notes】.*\n?/, '').trim() });
+      if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(go, () => go('')); else go('');
+    };
+    p.querySelector('#rm').onclick = manualSheet;
+  });
+}
+function manualSheet() {
+  let kind = 'memo';
+  const draft = LS.get('fn-mdraft') || '';
+  sheet(`<h3>手で入力する</h3>
+  <label for="mb">内容</label><textarea id="mb" style="min-height:140px" placeholder="思いついたこと、やること">${esc(draft)}</textarea>
+  <label>種類</label><div class="seg" role="group" aria-label="種類" id="mk">${[['memo', 'メモ'], ['task', 'タスク'], ['inbox', '未整理']].map(([v, l]) => `<button data-v="${v}" aria-pressed="${v === kind}">${l}</button>`).join('')}</div>
+  <label style="display:flex;gap:10px;align-items:center;font-weight:500"><input type="checkbox" id="ms" style="width:22px;height:22px"> 1行ずつ別の項目として登録する</label>
+  <label for="md">日付</label><input type="date" id="md" value="${ymd(new Date())}">
+  <div class="row"><button class="btn" id="mx">閉じる</button><button class="btn p" id="mo">登録する</button></div>`, p => {
+    const ta = p.querySelector('#mb'); ta.focus(); ta.oninput = () => LS.set('fn-mdraft', ta.value);
+    p.querySelectorAll('#mk button').forEach(b => b.onclick = () => { kind = b.dataset.v; p.querySelectorAll('#mk button').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+    p.querySelector('#mx').onclick = closeSheet;
+    p.querySelector('#mo').onclick = () => {
+      const v = ta.value.trim(); if (!v) { ta.focus(); return; }
+      const d = p.querySelector('#md').value || ymd(new Date());
+      const parts = p.querySelector('#ms').checked ? v.split(/\n+/).map(x => x.trim()).filter(Boolean) : [v];
+      for (const x of parts.reverse()) { if (kind === 'task') addTask(x, d, 'manual'); else addNote(x, d, kind); }
+      LS.set('fn-mdraft', ''); save(); closeSheet();
+      const label = { memo: 'メモ', task: 'タスク', inbox: '未整理' }[kind];
+      toast(`${label}に${parts.length}件登録しました`);
+      if (kind !== 'task') { prefs.inboxTab = kind === 'memo' ? 'memo' : 'inbox'; LS.set('fn-prefs', prefs); render(); }
+    };
+  });
 }
 
 function group(arr, key) { const m = new Map(); for (const x of arr) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); } return [...m.entries()].sort((a, b) => b[0].localeCompare(a[0])); }
@@ -249,21 +319,23 @@ function vReview() {
   ${next.length && !q ? `<details ${next.length <= 5 ? 'open' : ''}><summary>次にやる順番（${next.length}件）</summary><ul>${next.map(t => taskLi(t, { go: 1, ord: 1 })).join('')}</ul></details>` : ''}
   <div class="row" style="align-items:center"><div class="seg" style="flex:1" role="group" aria-label="表示"><button data-act="filter" data-v="all" aria-pressed="${!open}">すべて</button><button data-act="filter" data-v="open" aria-pressed="${open}">未完了だけ</button></div></div>
   <input id="q" type="search" placeholder="検索" value="${esc(prefs.q)}" style="margin-top:10px" aria-label="検索">
-  ${days || `<p class="empty">${q ? '見つかりませんでした' : open ? 'すべて完了しています' : 'まだ何もありません'}</p>`}`;
+  ${days || `<p class="empty">${q ? '見つかりませんでした' : open ? 'すべて完了しています' : 'まだ何もありません'}</p>`}
+  ${S.trash.length ? `<div style="text-align:center;margin-top:18px"><button class="link" style="color:var(--sub)" data-act="trash">ゴミ箱（${S.trash.length}件）</button></div>` : ''}`;
 }
 
 function vLog() {
   const evs = S.events.slice(0, 120);
-  const name = id => byId(id)?.title || '（削除済み）';
+  const name = id => byId(id)?.title || S.trash.find(x => x.item.id === id)?.item.title || S.events.find(e => e.taskId === id && e.meta?.title)?.meta.title || '（削除済み）';
   return `<h1>Log</h1>
   ${evs.length ? `<ul class="log">${evs.map(e => `<li><time>${esc(fmtT(e.ts))}</time><span><b>${esc(EVL[e.type] || e.type)}</b> ${esc(name(e.taskId))}${e.reason ? `<br><span class="sub">理由：${esc(REASONS[e.reason] || e.reason)}</span>` : ''}${e.meta?.resume ? `<br><span class="sub">再開点：${esc(e.meta.resume)}</span>` : ''}</span></li>`).join('')}</ul>` : '<p class="empty">まだ履歴はありません</p>'}
+  <div class="card"><p class="lab">ゴミ箱</p><p class="sub">削除したタスクとメモ：${S.trash.length}件</p><div class="row"><button class="btn" data-act="trash">ゴミ箱を開く</button></div></div>
   <div class="card"><p class="lab">設定</p><p class="sub">音声の自動文字起こし（OpenAI）と清書（Anthropic）のAPIキー。この端末にだけ保存されます。</p>
   <div class="row"><button class="btn" data-act="settings">APIキーとモデルを設定</button></div>
   <p class="sub">OpenAI：${keys().openai ? '設定済み' : '未設定'} · Anthropic：${keys().anthropic ? '設定済み' : '未設定'}</p></div>
   <div class="card"><p class="lab">バックアップ</p><p class="sub">データはこのiPhoneのSafari内にだけ保存されています。Safariの履歴とデータを消すと消えるので、ときどき書き出しておくと安心です。</p>
   <div class="row"><button class="btn" data-act="backup">コピー</button><button class="btn" data-act="export">ファイルに書き出す</button></div>
   <div class="row" style="margin-top:10px"><button class="btn g" data-act="restore">復元する</button></div></div>
-  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.3</p>`;
+  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.4</p>`;
 }
 
 function render() {
@@ -353,23 +425,23 @@ function taskSheet(t) {
   <label for="td">メモした日</label><input type="date" id="td" value="${esc(t.date)}">
   <div class="row"><button class="btn" id="tc">閉じる</button><button class="btn p" id="ts">保存</button></div>
   <div class="row">${t.status !== 'NOW' && t.status !== 'DONE' ? '<button class="btn g" id="tg">開始する</button>' : ''}<button class="btn g" id="tm">メモに戻す</button></div>
-  <div style="text-align:center;margin-top:8px"><button class="link" id="tx">削除</button></div>`, p => {
+  <div style="text-align:center;margin-top:8px"><button class="link" id="tx">ゴミ箱に移す</button></div>`, p => {
     p.querySelector('#tc').onclick = closeSheet;
     p.querySelector('#ts').onclick = () => { const v = p.querySelector('#tt').value.trim(); if (v) t.title = v; t.date = p.querySelector('#td').value || t.date; t.due = p.querySelector('#tdue').value; t.updatedAt = iso(); save(); closeSheet(); };
     p.querySelector('#tclr').onclick = () => { p.querySelector('#tdue').value = ''; };
     const tg = p.querySelector('#tg'); if (tg) tg.onclick = () => { closeSheet(); startFlow(t); };
     p.querySelector('#tm').onclick = () => { if (t.status === 'NOW') return toast('実行中のタスクは先に中断か完了を'); addNote(t.title, t.date, 'memo'); S.tasks = S.tasks.filter(x => x !== t); save(); closeSheet(); };
-    p.querySelector('#tx').onclick = () => confirmBox('削除しますか？', t.status === 'NOW' ? '実行中のタスクです。削除すると取り消しとして履歴に残ります。' : t.title, '削除', () => { const i = S.tasks.indexOf(t); S.tasks.splice(i, 1); ev('del', t.id, '', { title: t.title }); save(); toast('削除しました', () => { S.tasks.splice(i, 0, t); save(); render(); }); }, true);
+    p.querySelector('#tx').onclick = () => { closeSheet(); trashTask(t); };
   });
 }
 function noteSheet(n) {
   sheet(`<h3>${n.kind === 'memo' ? 'メモ' : 'Inboxのメモ'}</h3><textarea id="nb" style="min-height:180px">${esc(n.body)}</textarea>
   <div class="row"><button class="btn" id="nc">閉じる</button><button class="btn p" id="ns">保存</button></div>
-  <div class="row"><button class="btn g" id="nt">タスクにする</button></div><div style="text-align:center;margin-top:8px"><button class="link" id="nx">削除</button></div>`, p => {
+  <div class="row"><button class="btn g" id="nt">タスクにする</button></div><div style="text-align:center;margin-top:8px"><button class="link" id="nx">ゴミ箱に移す</button></div>`, p => {
     p.querySelector('#nc').onclick = closeSheet;
     p.querySelector('#ns').onclick = () => { const v = p.querySelector('#nb').value.trim(); if (v) { n.body = v; n.updatedAt = iso(); save(); } closeSheet(); };
     p.querySelector('#nt').onclick = () => { const v = p.querySelector('#nb').value.trim() || n.body; addTask(v, n.date, n.id); S.notes = S.notes.filter(x => x !== n); save(); closeSheet(); toast('「次にやる」に追加しました'); };
-    p.querySelector('#nx').onclick = () => { const i = S.notes.indexOf(n); S.notes.splice(i, 1); save(); closeSheet(); toast('削除しました', () => { S.notes.splice(i, 0, n); save(); render(); }); };
+    p.querySelector('#nx').onclick = () => { closeSheet(); trashNote(n); };
   });
 }
 
@@ -586,7 +658,10 @@ $('main').addEventListener('click', e => {
     case 'toMemo': if (n) { n.kind = 'memo'; save(); render(); toast('通常メモにしました'); } break;
     case 'toHold': if (n) { n.kind = 'hold'; save(); render(); } break;
     case 'toInbox': if (n) { n.kind = 'inbox'; save(); render(); } break;
-    case 'delNote': if (n) { const i = S.notes.indexOf(n); S.notes.splice(i, 1); save(); render(); toast('削除しました', () => { S.notes.splice(i, 0, n); save(); render(); }); } break;
+    case 'delNote': if (n) trashNote(n); break;
+    case 'register': registerSheet(); break;
+    case 'itab': prefs.inboxTab = el.dataset.v; LS.set('fn-prefs', prefs); render(); break;
+    case 'trash': trashSheet(); break;
     case 'goal': if (t) goalChange(t); break;
     case 'pause': gate({ mode: 'pause' }); break;
     case 'done': t && doneFlow(t); break;

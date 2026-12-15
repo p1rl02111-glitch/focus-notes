@@ -350,7 +350,7 @@ function vLog() {
   <div class="card"><p class="lab">バックアップ</p><p class="sub">データはこのiPhoneのSafari内にだけ保存されています。Safariの履歴とデータを消すと消えるので、ときどき書き出しておくと安心です。</p>
   <div class="row"><button class="btn" data-act="backup">コピー</button><button class="btn" data-act="export">ファイルに書き出す</button></div>
   <div class="row" style="margin-top:10px"><button class="btn g" data-act="restore">復元する</button></div></div>
-  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.5</p>`;
+  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.6</p>`;
 }
 
 function render() {
@@ -566,7 +566,6 @@ function intake(opts = {}) {
   <div class="step"><i>4</i>確認</div><p class="sub">種類を選び、文言を直してください。</p>
   <ul class="cand" id="cand"></ul><button class="chip" id="addc" style="margin-top:10px">＋ 項目を追加</button>
   <div class="step"><i>5</i>登録</div>
-  <label style="display:flex;gap:10px;align-items:center;font-weight:500"><input type="checkbox" id="keepClean" checked style="width:22px;height:22px"> 清書の全文もメモとして残す</label>
   <div class="row"><button class="btn" id="ic">閉じる</button><button class="btn p" id="is" disabled>登録する</button></div>`;
   sheet(html, p => {
     const af = p.querySelector('#af'), raw = p.querySelector('#raw');
@@ -631,8 +630,6 @@ function intake(opts = {}) {
       const list = cand.map(c => ({ ...c, text: c.text.trim() })).filter(c => c.text);
       let nt = 0, nm = 0, ni = 0;
       for (const c of list) { if (c.kind === 'task') { addTask(c.text, d, 'voice'); nt++; } else if (c.kind === 'memo') { addNote(c.text, d, 'memo'); nm++; } else { addNote(c.text, d, 'inbox'); ni++; } }
-      const full = (clean || raw.value).trim();
-      if (p.querySelector('#keepClean').checked && full) addNote(full, d, 'memo');
       save(); closeSheet(); toast(`登録：タスク${nt}・メモ${nm}・Inbox${ni}`);
     };
   }, () => { if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; } });

@@ -13,15 +13,16 @@
 ## 構成
 
 - `index.html` — アプリ本体。HTML/CSS/JSが1ファイルにまとまっている（ビルドなし、依存ライブラリなし）。この形を崩さないこと
-- `sw.js` — オフライン用Service Worker。**`index.html` を変更したら `VERSION` を必ず上げる**（現在 `fn-v1.6.1`）
+- `sw.js` — オフライン用Service Worker。**`index.html` を変更したら `VERSION` を必ず上げる**（現在 `fn-v1.7.0`）
+- `worker/` — 同期サーバー（Cloudflare Worker + Durable Objects）。テストは `node --test worker/test/*.test.mjs`、手順は `worker/README.md`
 - `manifest.webmanifest`, `icons/` — PWA用
 - `docs/` — 仕様書・計画。仕様が変わる変更では該当箇所も更新する
 
 ## データと状態（壊してはいけない前提）
 
-- データは端末内のみ: IndexedDB（`state`）＋ localStorageへのミラー（`fn-mirror`）。サーバーなしが現行仕様
-- 状態は1オブジェクトに集約: `S = { v, t, notes, tasks, events, trash }`
-- 保存は `save()` 一箇所を通り、`S.t = Date.now()` が更新時刻になる。状態変更は必ずこの経路を通す
+- データは端末内: IndexedDB（`state`）＋ localStorageへのミラー（`fn-mirror`）。同期は任意で、未設定なら端末内だけで動く（この挙動を変えない）
+- 状態は1オブジェクトに集約: `S = { v: 2, t, notes, tasks, events, trash, tomb }`
+- 保存は `save()` 一箇所を通り、`S.t = Date.now()` が更新時刻になる。状態変更は必ずこの経路を通す（`save()` が変わった項目に更新時刻 `u` を付け、消えた項目を `tomb` に記録する。これを経由しない変更は同期で失われる）
 - タブ間同期は BroadcastChannel（`focus-notes`）
 - バックアップ／復元（JSONコピー・ファイル書き出し・復元）はLog画面にある。エクスポート形式を変える場合は旧形式の復元互換を保つ
 - 既存データの移行が必要な変更では、`S.v` のバージョン管理と移行処理を明示する
@@ -30,7 +31,7 @@
 
 - OpenAI / Anthropic のAPIキーは状態 `S` の外（localStorage）にあり、エクスポートJSONにも含まれない。この分離を維持する
 - APIキー、トークン、個人データ（メモ本文・バックアップJSON）を、リポジトリ・Issue・PR・ログに含めない
-- 新しい認証情報（同期トークン等）を追加する場合も、保存先は端末内のみとし、コードに埋め込まない
+- 新しい認証情報（同期トークン等）を追加する場合も、保存先は端末内のみとし、コードに埋め込まない。同期のURLとトークンは localStorage の `fn-sync` にあり、状態 `S` とエクスポートには含めない
 
 ## 外部API
 

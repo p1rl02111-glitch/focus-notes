@@ -13,7 +13,7 @@
 ## 構成
 
 - `index.html` — アプリ本体。HTML/CSS/JSが1ファイルにまとまっている（ビルドなし、依存ライブラリなし）。この形を崩さないこと
-- `sw.js` — オフライン用Service Worker。**`index.html` を変更したら `VERSION` を必ず上げる**（現在 `fn-v1.6.0`）
+- `sw.js` — オフライン用Service Worker。**`index.html` を変更したら `VERSION` を必ず上げる**（現在 `fn-v1.6.1`）
 - `manifest.webmanifest`, `icons/` — PWA用
 - `docs/` — 仕様書・計画。仕様が変わる変更では該当箇所も更新する
 

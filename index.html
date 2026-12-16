@@ -128,7 +128,7 @@ const fmtD = d => { const [y, m, dd] = d.split('-'); return `${y}/${+m}/${+dd}�
 const fmtT = s => { const d = new Date(s); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const LS = { get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
 
-const EMPTY = () => ({ v: 1, t: 0, notes: [], tasks: [], events: [], trash: [] });
+const EMPTY = () => ({ v: 2, t: 0, notes: [], tasks: [], events: [], trash: [], tomb: {} });
 let S = EMPTY();
 function normalize(x) {
   x.notes ||= []; x.tasks ||= []; x.events ||= []; x.trash ||= [];
@@ -136,6 +136,13 @@ function normalize(x) {
   for (const t of x.tasks.filter(t => t.status === 'DONE')) x.trash.unshift({ type: 'task', item: t, deletedAt: t.completedAt || t.createdAt || new Date().toISOString(), reason: 'done' });
   x.tasks = x.tasks.filter(t => t.status !== 'DONE');
   for (const t of x.tasks) { t.createdAt ||= t.date + 'T00:00:00Z'; t.goal ??= ''; t.due ??= ''; t.excl ??= ''; t.resume ??= ''; t.work ??= ''; if (t.status === 'DONE') t.completedAt ||= t.createdAt; }
+  // v1 → v2（同期対応）：項目ごとの更新時刻 u（ミリ秒）と、完全に削除した項目の記録 tomb を持つ
+  const ms = v => { const n = typeof v === 'number' ? v : Date.parse(v || ''); return Number.isFinite(n) ? n : 0; };
+  for (const t of x.tasks) t.u ??= ms(t.updatedAt) || ms(t.startedAt) || ms(t.createdAt) || x.t || 0;
+  for (const n of x.notes) n.u ??= ms(n.updatedAt) || ms(n.createdAt) || x.t || 0;
+  for (const e of x.trash) e.u ??= ms(e.deletedAt) || x.t || 0;
+  x.tomb = x.tomb && typeof x.tomb === 'object' ? x.tomb : {};
+  x.v = 2;
   return x;
 }
 const prefs = Object.assign({ filter: 'open', q: '', inboxTab: 'inbox' }, LS.get('fn-prefs') || {});
@@ -149,16 +156,144 @@ const DB = {
   put(k, v) { return new Promise((res, rej) => { const tx = this.db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, k); tx.oncomplete = () => res(); tx.onerror = tx.onabort = () => rej(tx.error); }); }
 };
 const bc = 'BroadcastChannel' in window ? new BroadcastChannel('focus-notes') : null;
-function save() {
-  S.t = Date.now();
+/* ---------- 変更の記録：save() のたびに前回と比べ、変わった項目に更新時刻 u を付ける ----------
+   tasks / notes / trash（ゴミ箱の項目は中身の id）を id で見る。消えた id は tomb に削除時刻を残す */
+const TRASH_KEEP_DAYS = 90, TRASH_MAX = 500, TOMB_KEEP_DAYS = 180;
+function records(x) {
+  const m = new Map();
+  for (const t of x.tasks) m.set(t.id, { w: 't', o: t });
+  for (const n of x.notes) m.set(n.id, { w: 'n', o: n });
+  for (const e of x.trash) if (e && e.item) m.set(e.item.id, { w: 'x', o: e });
+  return m;
+}
+const sig = r => r.w + JSON.stringify(r.o, (k, v) => (k === 'u' ? undefined : v));
+let lastSnap = new Map();
+const snapshot = x => { const m = new Map(); for (const [id, r] of records(x)) m.set(id, sig(r)); return m; };
+function stamp() {
+  const now = Date.now();
+  // ゴミ箱の上限：90日より古いもの・500件を超えたぶんは完全に削除（完了件数の集計は今日分なので影響しない）
+  const limit = now - TRASH_KEEP_DAYS * 864e5;
+  S.trash = S.trash.filter(e => !(Date.parse(e.deletedAt) < limit)).slice(0, TRASH_MAX);
+  const cur = records(S);
+  for (const [id, r] of cur) if (lastSnap.get(id) !== sig(r)) r.o.u = now;
+  for (const id of lastSnap.keys()) if (!cur.has(id)) S.tomb[id] = now;
+  const tl = now - TOMB_KEEP_DAYS * 864e5;
+  for (const [id, at] of Object.entries(S.tomb)) if (at < tl || (cur.has(id) && cur.get(id).o.u > at)) delete S.tomb[id];
+  lastSnap = snapshot(S);
+}
+function persistLocal() {
   const snap = JSON.parse(JSON.stringify(S));
   LS.set('fn-mirror', snap);
   if (!DB.db) return;
   DB.put('state', snap).then(() => bc && bc.postMessage(S.t)).catch(() => toast('保存に失敗しました。ストレージの空きを確認してください'));
 }
-async function reload() { if (!DB.db) return; try { const x = await DB.get('state'); if (x && x.t > S.t) S = normalize(x); } catch (e) {} }
+let editSeq = 0;
+function save() {
+  S.t = Date.now();
+  stamp();
+  editSeq++;
+  persistLocal();
+  syncSoon();
+}
+async function reload() { if (!DB.db) return; try { const x = await DB.get('state'); if (x && x.t > S.t) { S = normalize(x); lastSnap = snapshot(S); } } catch (e) {} }
 if (bc) bc.onmessage = async () => { await reload(); if (!$('sheet').classList.contains('on')) render(); };
-document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible') { await reload(); if (!$('sheet').classList.contains('on')) render(); } });
+document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible') { await reload(); if (!$('sheet').classList.contains('on')) render(); syncNow(); } });
+
+/* ---------- マージ：id ごとに更新時刻 u が新しい方。削除記録より古い項目は復活させない ---------- */
+function mergeStates(a, b) {
+  const A = records(a), B = records(b);
+  const tomb = { ...(a.tomb || {}) };
+  for (const [k, v] of Object.entries(b.tomb || {})) tomb[k] = Math.max(tomb[k] || 0, v);
+  const out = { v: 2, t: Math.max(a.t || 0, b.t || 0), tasks: [], notes: [], trash: [], events: [], tomb };
+  for (const id of new Set([...A.keys(), ...B.keys()])) {
+    const x = A.get(id), y = B.get(id);
+    const ux = x ? x.o.u || 0 : -1, uy = y ? y.o.u || 0 : -1;
+    const r = ux > uy ? x : uy > ux ? y : (sig(y) > sig(x) ? y : x);
+    const u = r.o.u || 0;
+    if (tomb[id] && tomb[id] >= u) continue;
+    if (tomb[id]) delete tomb[id];
+    (r.w === 't' ? out.tasks : r.w === 'n' ? out.notes : out.trash).push(r.o);
+  }
+  const ev = new Map(); for (const e of [...(a.events || []), ...(b.events || [])]) if (e && e.id) ev.set(e.id, e);
+  out.events = [...ev.values()].sort((p, q) => String(q.ts).localeCompare(String(p.ts))).slice(0, 500);
+  out.tasks.sort((p, q) => String(p.createdAt).localeCompare(String(q.createdAt)));
+  out.notes.sort((p, q) => String(q.createdAt).localeCompare(String(p.createdAt)));
+  out.trash.sort((p, q) => String(q.deletedAt).localeCompare(String(p.deletedAt)));
+  // 実行中は1件まで：両方の端末で別々に開始していたら、新しく始めた方を残して他は中断に
+  const nows = out.tasks.filter(t => t.status === 'NOW').sort((p, q) => String(q.startedAt).localeCompare(String(p.startedAt)));
+  for (const t of nows.slice(1)) { t.status = 'PAUSE'; t.u = Date.now(); }
+  return JSON.parse(JSON.stringify(out));
+}
+const canon = x => JSON.stringify([[...records(x)].map(([id, r]) => [id, r.w, r.o]).sort((p, q) => (p[0] < q[0] ? -1 : 1)), Object.entries(x.tomb || {}).sort(), (x.events || []).map(e => e.id).sort()]);
+
+/* ---------- 同期（設定したときだけ動く。未設定なら何もしない） ----------
+   URLとトークンは localStorage（fn-sync）に保存。状態 S には入れず、送らない・書き出さない */
+const syncCfg = () => { const c = LS.get('fn-sync'); return c && c.url && c.token ? c : null; };
+let syncMeta = Object.assign({ rev: 0, dirty: false, okAt: null, err: null, errAt: null }, LS.get('fn-sync-meta') || {});
+function setMeta(p) { Object.assign(syncMeta, p); LS.set('fn-sync-meta', syncMeta); if (tab === 'log' && !$('sheet').classList.contains('on')) render(); else drawSyncDot(); }
+let syncTimer = null, syncing = false, syncAgain = false;
+function syncSoon() { if (!syncCfg()) return; if (!syncMeta.dirty) setMeta({ dirty: true }); clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 2000); }
+const sheetOpen = () => $('sheet').classList.contains('on');
+async function syncApi(method, body, headers = {}) {
+  const c = syncCfg();
+  let r;
+  try {
+    r = await fetch(c.url.replace(/\/+$/, '') + '/state', { method, cache: 'no-store', headers: { Authorization: 'Bearer ' + c.token, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+  } catch (e) { throw new Error(navigator.onLine ? 'サーバーに接続できません（URLを確認してください）' : 'オフラインです。電波が戻ったら送ります'); }
+  if ([200, 304, 409].includes(r.status)) return r;
+  const j = await r.json().catch(() => ({}));
+  throw new Error(r.status === 401 ? 'トークンが正しくありません' : r.status === 403 ? '書き込み用のトークンを入れてください' : r.status === 413 ? 'データが大きすぎます' : (j.message || 'サーバーエラー（' + r.status + '）'));
+}
+function adoptRemote(j) {
+  const remote = j.state ? normalize(j.state) : null;
+  let changed = false;
+  if (remote) {
+    const merged = mergeStates(S, remote);
+    changed = canon(merged) !== canon(S);
+    if (changed) { S = merged; S.t = Date.now(); lastSnap = snapshot(S); persistLocal(); if (!sheetOpen()) render(); }
+    setMeta({ rev: j.rev, dirty: canon(merged) !== canon(remote) });
+  } else setMeta({ rev: j.rev, dirty: true });
+  return changed;
+}
+async function syncNow(manual) {
+  if (!syncCfg()) return;
+  if (syncing) { syncAgain = true; return; }
+  if (sheetOpen() && !manual) { clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(), 3000); return; }
+  if (!navigator.onLine) { setMeta({ err: 'オフラインです。電波が戻ったら送ります', errAt: Date.now() }); return; }
+  syncing = true;
+  let merged = false;
+  try {
+    for (let i = 0; i < 4; i++) {
+      if (syncMeta.dirty) {
+        const seq = editSeq;
+        const r = await syncApi('PUT', { baseRev: syncMeta.rev, state: S });
+        const j = await r.json();
+        if (r.status === 409) { merged = adoptRemote(j) || merged; setMeta({ dirty: true }); continue; }
+        setMeta({ rev: j.rev, dirty: seq !== editSeq, okAt: Date.now(), err: null, errAt: null });
+        if (!syncMeta.dirty) break;
+      } else {
+        const r = await syncApi('GET', null, { 'If-None-Match': `"r${syncMeta.rev}"` });
+        if (r.status === 200) merged = adoptRemote(await r.json()) || merged;
+        if (!syncMeta.dirty) { setMeta({ okAt: Date.now(), err: null, errAt: null }); break; }
+      }
+    }
+    if (merged) toast('他の端末の変更を取り込みました');
+    else if (manual) toast('同期しました');
+  } catch (e) {
+    setMeta({ err: e.message || '同期に失敗しました', errAt: Date.now() });
+    if (manual) toast('同期できませんでした：' + (e.message || ''));
+  } finally {
+    syncing = false;
+    if (syncAgain) { syncAgain = false; setTimeout(() => syncNow(), 0); }
+  }
+}
+window.addEventListener('online', () => syncNow());
+setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, 60000);
+function drawSyncDot() {
+  const a = document.querySelector('nav a[data-t=log]'); if (!a) return;
+  a.querySelector('.dot')?.remove();
+  if (syncCfg() && syncMeta.err) a.insertAdjacentHTML('beforeend', '<span class="dot" style="background:var(--red)" aria-label="同期エラー"></span>');
+}
 
 /* ---------- ドメイン ---------- */
 const nowT = () => S.tasks.find(t => t.status === 'NOW');
@@ -349,16 +484,18 @@ function vLog() {
   <div class="card"><p class="lab">設定</p><p class="sub">音声の自動文字起こし（OpenAI）と清書（Anthropic）のAPIキー。この端末にだけ保存されます。</p>
   <div class="row"><button class="btn" data-act="settings">APIキーとモデルを設定</button></div>
   <p class="sub">OpenAI：${keys().openai ? '設定済み' : '未設定'} · Anthropic：${keys().anthropic ? '設定済み' : '未設定'}</p></div>
-  <div class="card"><p class="lab">バックアップ</p><p class="sub">データはこのiPhoneのSafari内にだけ保存されています。Safariの履歴とデータを消すと消えるので、ときどき書き出しておくと安心です。</p>
+  ${syncCard()}
+  <div class="card"><p class="lab">バックアップ</p><p class="sub">${syncCfg() ? 'データはこの端末と同期サーバーに保存されています。念のため、ときどき書き出しておくと安心です。' : 'データはこのiPhoneのSafari内にだけ保存されています。Safariの履歴とデータを消すと消えるので、ときどき書き出しておくと安心です。'}</p>
   <div class="row"><button class="btn" data-act="backup">コピー</button><button class="btn" data-act="export">ファイルに書き出す</button></div>
   <div class="row" style="margin-top:10px"><button class="btn g" data-act="restore">復元する</button></div></div>
-  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.6.1</p>`;
+  <p class="sub" style="text-align:center;margin-top:18px">Focus Notes v1.7</p>`;
 }
 
 function render() {
   for (const a of document.querySelectorAll('nav a')) { a.toggleAttribute('aria-current', a.dataset.t === tab); if (a.hasAttribute('aria-current')) a.setAttribute('aria-current', 'page'); }
   const na = document.querySelector('nav a[data-t=now]'); na.querySelector('.dot')?.remove(); if (nowT()) na.insertAdjacentHTML('beforeend', '<span class="dot" aria-label="実行中あり"></span>');
   $('main').innerHTML = { now: vNow, inbox: vInbox, review: vReview, log: vLog }[tab]();
+  drawSyncDot();
 }
 
 /* ---------- シート ---------- */
@@ -681,6 +818,8 @@ $('main').addEventListener('click', e => {
     case 'backup': navigator.clipboard.writeText(JSON.stringify(S)).then(() => toast('コピーしました。メモ等に貼って保管してください'), () => toast('コピーできませんでした')); break;
     case 'restore': restore(); break;
     case 'settings': settings(); break;
+    case 'syncset': syncSettings(); break;
+    case 'syncnow': syncNow(true); break;
     case 'export': { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' })); a.download = `focus-notes-${ymd(new Date())}.json`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); break; }
   }
 });
@@ -692,6 +831,47 @@ function goalChange(t) {
     const chk = () => ok.disabled = !g.value.trim() || !r.value.trim() || g.value.trim() === t.goal; g.oninput = r.oninput = chk;
     p.querySelector('#x').onclick = closeSheet;
     ok.onclick = () => { ev('goal', t.id, r.value.trim(), { old: t.goal, new: g.value.trim() }); t.goal = g.value.trim(); save(); closeSheet(); };
+  });
+}
+function syncCard() {
+  const c = syncCfg();
+  if (!c) return `<div class="card"><p class="lab">同期</p><p class="sub">未設定です（この端末の中だけに保存しています）。同期サーバーを設定すると、ほかの端末と同じデータを使えます。</p><div class="row"><button class="btn" data-act="syncset">同期を設定</button></div></div>`;
+  const m = syncMeta;
+  const st = m.err ? `<p class="sub" style="color:var(--red)">同期できませんでした：${esc(m.err)}${m.errAt ? `（${esc(fmtT(m.errAt))}）` : ''}</p>` : '';
+  return `<div class="card"><p class="lab">同期</p>
+  <p class="sub">${m.okAt ? `最終同期：${esc(fmtT(m.okAt))}` : 'まだ同期していません'}${m.dirty ? ' · 未送信の変更があります' : ''}</p>${st}
+  <div class="row"><button class="btn" data-act="syncnow">今すぐ同期</button><button class="btn g" data-act="syncset">設定</button></div></div>`;
+}
+function syncSettings() {
+  const c = syncCfg() || { url: '', token: '' };
+  sheet(`<h3>同期の設定</h3><p class="sub">同期サーバー（Cloudflare Worker）のURLと、<b>書き込み用</b>のトークンを入れます。トークンはこの端末にだけ保存され、バックアップにも含まれません。</p>
+  <label for="su">サーバーのURL</label><input id="su" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://focus-notes-sync.○○.workers.dev" value="${esc(c.url)}">
+  <label for="st">書き込み用トークン</label><input id="st" type="password" autocomplete="off" value="${esc(c.token)}">
+  <p class="sub" id="sm"></p>
+  <div class="row"><button class="btn" id="sx">閉じる</button><button class="btn p" id="so">接続して保存</button></div>
+  ${syncCfg() ? '<div style="text-align:center;margin-top:8px"><button class="link" id="sd">同期をやめる</button></div>' : ''}`, p => {
+    const msg = p.querySelector('#sm');
+    p.querySelector('#sx').onclick = closeSheet;
+    p.querySelector('#so').onclick = async () => {
+      const url = p.querySelector('#su').value.trim().replace(/\/+$/, ''), token = p.querySelector('#st').value.trim();
+      if (!/^(https:\/\/[^\s/]+|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)/.test(url)) { msg.textContent = 'https:// で始まるURLを入れてください'; return; }
+      if (!token) { msg.textContent = 'トークンを入れてください'; return; }
+      msg.textContent = '接続を確かめています…';
+      try {
+        const r = await fetch(url + '/state', { cache: 'no-store', headers: { Authorization: 'Bearer ' + token } });
+        if (r.status === 401) throw new Error('トークンが正しくありません');
+        if (r.status === 403) throw new Error('読み取り専用のトークンです。書き込み用を入れてください');
+        if (!r.ok) throw new Error('サーバーエラー（' + r.status + '）');
+        await r.json();
+      } catch (e) { msg.textContent = '接続できません：' + (e.message === 'Failed to fetch' || e.name === 'TypeError' ? 'URLを確認してください' : e.message); return; }
+      const prev = syncCfg();
+      LS.set('fn-sync', { url, token });
+      if (!prev || prev.url !== url) { syncMeta = { rev: 0, dirty: false, okAt: null, err: null, errAt: null }; }
+      setMeta({ dirty: true, err: null });
+      closeSheet(); toast('同期を設定しました'); syncNow(true);
+    };
+    const sd = p.querySelector('#sd');
+    if (sd) sd.onclick = () => confirmBox('同期をやめますか？', 'この端末のデータはそのまま残ります。サーバーのデータも消えません。', 'やめる', () => { localStorage.removeItem('fn-sync'); localStorage.removeItem('fn-sync-meta'); syncMeta = { rev: 0, dirty: false, okAt: null, err: null, errAt: null }; toast('同期をやめました'); }, true);
   });
 }
 function settings() {
@@ -728,9 +908,11 @@ function restore() {
   try { await DB.open(); const x = await DB.get('state'); if (x) S = normalize(x); else { const m = LS.get('fn-mirror'); if (m) { S = normalize(m); save(); } } }
   catch (e) { const m = LS.get('fn-mirror'); if (m) S = normalize(m); toast('端末の保存領域が使えないため、簡易保存で動いています'); }
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+  lastSnap = snapshot(S);
   const h = location.hash.slice(1);
   tab = ['now', 'inbox', 'review', 'log'].includes(h) ? h : nowT() ? 'now' : 'review';
   render();
+  syncNow();
 })();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }

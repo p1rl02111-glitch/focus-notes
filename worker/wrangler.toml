@@ -1,0 +1,21 @@
+# Focus Notes 同期サーバーの設定（秘密情報は書かない）
+# トークン SYNC_WRITE_TOKEN / SYNC_READ_TOKEN は Worker のシークレットとして登録する（worker/README.md 参照）
+name = "focus-notes-sync"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[vars]
+# アプリの置き場所。移す場合はここを変える（カンマ区切りで複数可）
+ALLOWED_ORIGIN = "https://p1rl02111-glitch.github.io"
+# /summary の日時を出すタイムゾーン（分）。日本時間 = 540
+TZ_OFFSET_MINUTES = "540"
+
+[[durable_objects.bindings]]
+name = "STORE"
+class_name = "SyncStore"
+
+# 無料プランで使える SQLite 版の Durable Object
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SyncStore"]

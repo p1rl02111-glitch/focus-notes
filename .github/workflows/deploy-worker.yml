@@ -3,6 +3,7 @@
 # - トークンを作り直したときは、GitHub の Actions 画面からこのワークフローを手動実行（Run workflow）する
 # 必要な GitHub Secrets（リポジトリの Settings → Secrets and variables → Actions）:
 #   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, SYNC_WRITE_TOKEN, SYNC_READ_TOKEN
+# 任意: SYNC_MUSE_TOKEN（Muse用。GET /summary と POST /tasks だけ。未登録ならこの役割は無効のままデプロイされる）
 name: Deploy sync worker
 
 on:
@@ -35,6 +36,8 @@ jobs:
     needs: test
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      SYNC_MUSE_TOKEN: ${{ secrets.SYNC_MUSE_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: Cloudflare にデプロイ（トークンは Worker のシークレットとして登録）
@@ -49,3 +52,10 @@ jobs:
         env:
           SYNC_WRITE_TOKEN: ${{ secrets.SYNC_WRITE_TOKEN }}
           SYNC_READ_TOKEN: ${{ secrets.SYNC_READ_TOKEN }}
+      - name: Muse用トークンを Worker のシークレットとして登録（GitHub Secrets にあるときだけ）
+        if: env.SYNC_MUSE_TOKEN != ''
+        working-directory: worker
+        run: printf '%s' "$SYNC_MUSE_TOKEN" | npx --yes wrangler@4 secret put SYNC_MUSE_TOKEN
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

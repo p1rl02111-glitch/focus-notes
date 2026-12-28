@@ -15,6 +15,7 @@
 - `index.html` — アプリ本体。HTML/CSS/JSが1ファイルにまとまっている（ビルドなし、依存ライブラリなし）。この形を崩さないこと
 - `sw.js` — オフライン用Service Worker。**`index.html` を変更したら `VERSION` を必ず上げる**（現在 `fn-v1.7.0`）
 - `worker/` — 同期サーバー（Cloudflare Worker + Durable Objects）。テストは `node --test worker/test/*.test.mjs`、手順は `worker/README.md`
+  - トークンは3種類：書き込み用（オーナーの端末のみ）、Muse用（`GET /summary` と `POST /tasks` だけ）、読み取り専用（`GET /summary` だけ）。権限を広げる変更はIssueで決めてから
 - `manifest.webmanifest`, `icons/` — PWA用
 - `docs/` — 仕様書・計画。仕様が変わる変更では該当箇所も更新する
 
